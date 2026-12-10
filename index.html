@@ -68,9 +68,9 @@
     <span class="lbl">Template cepat</span>
     <div class="chips" id="presets"></div>
     <label class="lbl" for="cta-text">Teks utama</label>
-    <input id="cta-text" maxlength="60" placeholder="Follow @brand untuk klip lainnya">
+    <textarea id="cta-text" maxlength="160" rows="2" placeholder="Follow TikTok @brand untuk konten lainnya!"></textarea>
     <label class="lbl" for="cta-sub">Teks kecil / tombol</label>
-    <input id="cta-sub" maxlength="60" placeholder="www.brand.com">
+    <input id="cta-sub" maxlength="100" placeholder="www.brand.com">
     <span class="lbl">Cara tampil</span>
     <div class="seg two" id="cta-mode">
       <button data-v="overlay">Menimpa akhir video</button><button data-v="extend">Tambah layar penutup</button>
@@ -100,7 +100,7 @@
 </div>
 
 <div class="toast" id="toast"></div>
-<video id="vid" playsinline preload="auto" class="hidden"></video>
+<video id="vid" playsinline preload="auto" class="offscreen"></video>
 <script src="app.js"></script>
 </body>
 </html>

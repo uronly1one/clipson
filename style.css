@@ -21,7 +21,7 @@ canvas{max-width:100%;max-height:52vh;border-radius:10px;background:#000}
 .lbl{font-size:13px;color:var(--mut);margin-top:4px}.lbl b{color:var(--tx);font-weight:600}
 .hint{font-size:13px;color:var(--mut);margin:0}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row.between{justify-content:space-between}
-input[type=text],input:not([type]),input[type=search]{width:100%;flex:1;min-width:0;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:#101014;color:var(--tx);font:inherit}
+input[type=text],input:not([type]),input[type=search],textarea{width:100%;flex:1;min-width:0;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:#101014;color:var(--tx);font:inherit}
 input[type=range]{width:100%;accent-color:var(--acc)}
 input[type=color]{width:46px;height:32px;border:none;background:none;padding:0}
 .btn{display:inline-flex;align-items:center;justify-content:center;padding:10px 16px;border-radius:12px;border:1px solid var(--line);background:#23232a;color:var(--tx);font:inherit;font-weight:600;cursor:pointer}
@@ -52,3 +52,7 @@ input[type=color]{width:46px;height:32px;border:none;background:none;padding:0}
 .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%) translateY(20px);opacity:0;background:#2b2b33;color:var(--tx);padding:10px 16px;border-radius:12px;font-size:14px;transition:.25s;z-index:30;pointer-events:none;max-width:90vw;text-align:center}
 .toast.show{opacity:1;transform:translateX(-50%)}
 .toast.err{background:#7a1f1f}
+textarea{resize:none;line-height:1.4}
+/* video sumber tetap "tampil" (1px) agar HP tidak menghentikan decoder saat ekspor */
+.offscreen{position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1}
+.count{font-size:12px;color:var(--mut);text-align:right;margin-top:-4px}

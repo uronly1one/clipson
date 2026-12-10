@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '1.0';
+const VERSION = '1.1';
 const $ = (id) => document.getElementById(id);
 const vid = $('vid'), cv = $('cv'), g = cv.getContext('2d');
 
@@ -235,33 +235,48 @@ function draw(t = pt) {
   if (!inCta) return;
   if (c.dim > 0) { g.fillStyle = `rgba(0,0,0,${(c.dim / 100) * a})`; g.fillRect(0, 0, W, H); }
   g.globalAlpha = a;
-  const fs = Math.round(base * 0.072);
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.font = `800 ${fs}px system-ui,Roboto,sans-serif`;
-  g.lineJoin = 'round'; g.lineWidth = Math.max(3, fs * 0.14); g.strokeStyle = 'rgba(0,0,0,.85)'; g.fillStyle = '#fff';
-  const lines = wrap(c.text.trim(), W * 0.84);
+  g.lineJoin = 'round'; g.strokeStyle = 'rgba(0,0,0,.85)';
+  // teks panjang: huruf mengecil otomatis supaya maksimal 4 baris
+  let fs = Math.round(base * 0.072), lines;
+  for (;;) {
+    g.font = `800 ${fs}px system-ui,Roboto,sans-serif`;
+    lines = wrap(c.text.trim(), W * 0.86);
+    if (lines.length <= 4 || fs <= base * 0.042) break;
+    fs = Math.round(fs * 0.92);
+  }
+  const sub = c.sub.trim(), ss = Math.round(Math.max(fs * 0.62, base * 0.036));
+  g.font = `700 ${ss}px system-ui,Roboto,sans-serif`;
+  const subLines = sub ? wrap(sub, W * (c.pill ? 0.72 : 0.84)) : [];
+  const subLH = ss * 1.25, padY = c.pill ? ss * 0.55 : 0;
   // susun vertikal: [logo] [teks] [tombol], seluruh blok di tengah layar
   let lw = 0, lh = 0;
-  if (bigLogo) { lw = Math.min(W * 0.42, H * 0.22 * logoImg.width / logoImg.height); lh = lw * logoImg.height / logoImg.width; }
-  const gap = base * 0.05, textH = lines.length * fs * 1.2, subH = c.sub.trim() ? fs * 0.6 * 2.6 : 0;
-  let top = (H - (lh ? lh + gap : 0) - textH - subH) / 2;
+  if (bigLogo) { lw = Math.min(W * 0.42, H * 0.2 * logoImg.width / logoImg.height); lh = lw * logoImg.height / logoImg.width; }
+  const gap = base * 0.045, textH = lines.length * fs * 1.2;
+  const subH = subLines.length ? subLines.length * subLH + padY * 2 : 0;
+  let top = (H - (lh ? lh + gap : 0) - textH - (subH ? subH + gap : 0)) / 2;
   if (bigLogo) { g.drawImage(logoImg, (W - lw) / 2, top, lw, lh); top += lh + gap; }
+  g.font = `800 ${fs}px system-ui,Roboto,sans-serif`;
+  g.lineWidth = Math.max(3, fs * 0.14); g.fillStyle = '#fff';
   let y = top + fs * 0.6;
   for (const ln of lines) { g.strokeText(ln, W / 2, y); g.fillText(ln, W / 2, y); y += fs * 1.2; }
-  if (c.sub.trim()) {
-    const ss = Math.round(fs * 0.6);
+  if (subLines.length) {
     g.font = `700 ${ss}px system-ui,Roboto,sans-serif`;
-    const sub = c.sub.trim(); y += ss * 0.9 - fs * 0.6;
+    const cy = top + textH + gap + subH / 2;
+    const ly0 = cy - (subLines.length - 1) * subLH / 2;
     if (c.pill) {
-      const tw = Math.min(g.measureText(sub).width, W * 0.8), ph = ss * 2.1, pw = tw + ss * 2.4;
+      const tw = Math.max(...subLines.map((l) => g.measureText(l).width));
+      const pw = tw + ss * 2.2, ph = subH, r = Math.min(ph / 2, ss * 1.1);
       // animasi kecil "berdenyut" agar mata tertarik ke tombol
-      const pulse = 1 + 0.04 * Math.sin((t - cs) * 6) * a;
-      g.save(); g.translate(W / 2, y); g.scale(pulse, pulse);
-      g.fillStyle = c.color; rrect(-pw / 2, -ph / 2, pw, ph, ph / 2); g.fill();
-      g.fillStyle = contrast(c.color); g.fillText(sub, 0, 1, W * 0.8); g.restore();
+      const pulse = 1 + 0.035 * Math.sin((t - cs) * 6) * a;
+      g.save(); g.translate(W / 2, cy); g.scale(pulse, pulse);
+      g.fillStyle = c.color; rrect(-pw / 2, -ph / 2, pw, ph, r); g.fill();
+      g.fillStyle = contrast(c.color);
+      subLines.forEach((l, i) => g.fillText(l, 0, ly0 - cy + i * subLH + 1));
+      g.restore();
     } else {
-      g.lineWidth = Math.max(2, ss * 0.14); g.strokeText(sub, W / 2, y, W * 0.84);
-      g.fillStyle = '#fff'; g.fillText(sub, W / 2, y, W * 0.84);
+      g.lineWidth = Math.max(2, ss * 0.14); g.fillStyle = '#fff';
+      subLines.forEach((l, i) => { g.strokeText(l, W / 2, ly0 + i * subLH); g.fillText(l, W / 2, ly0 + i * subLH); });
     }
   }
   g.globalAlpha = 1;
@@ -305,24 +320,33 @@ $('export').onclick = async () => {
   try { lock = await navigator.wakeLock?.request('screen'); } catch {}
   try {
     ensureAudio(); await actx.resume(); aOut.gain.value = 0; // jangan bunyi di speaker saat merekam
-    const stream = new MediaStream([...cv.captureStream(30).getVideoTracks(), ...aDest.stream.getAudioTracks()]);
+    // captureStream(0) + requestFrame(): tiap frame yang digambar pasti masuk rekaman (fix video cuma beberapa detik di Android)
+    let vtrack = cv.captureStream(0).getVideoTracks()[0];
+    const manual = typeof vtrack.requestFrame === 'function';
+    if (!manual) { vtrack.stop(); vtrack = cv.captureStream(30).getVideoTracks()[0]; }
+    const stream = new MediaStream([vtrack, ...aDest.stream.getAudioTracks()]);
     const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8_000_000, audioBitsPerSecond: 160_000 });
     const chunks = []; rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     const done = new Promise((r) => (rec.onstop = r));
     vid.currentTime = 0; await new Promise((r) => (vid.onseeked = r)); vid.onseeked = () => { if (!playing) draw(); };
     draw(0);
     rec.start(500); await vid.play();
-    let endT = 0;
-    await new Promise((resolve) => {
-      const tick = () => {
+    let endT = 0, lastT = -1, stall = 0;
+    await new Promise((resolve, reject) => {
+      // pakai timer 30 fps (bukan requestAnimationFrame) supaya ritme frame stabil di HP
+      const iv = setInterval(() => {
         let t;
-        if (vid.ended) { if (!endT) endT = performance.now(); t = dur + (performance.now() - endT) / 1000; } else t = vid.currentTime;
+        if (vid.ended || vid.currentTime >= dur - 0.02) { if (!endT) endT = performance.now(); t = dur + (performance.now() - endT) / 1000; }
+        else t = vid.currentTime;
+        // video macet (mis. HP menahan decoder) -> coba putar lagi
+        if (!vid.ended && vid.paused) vid.play().catch(() => {});
+        if (Math.abs(t - lastT) < 1e-4) { if (++stall > 300) { clearInterval(iv); reject(new Error('Video macet saat diputar. Coba lagi dan jangan sentuh layar.')); return; } } else stall = 0;
+        lastT = t;
         draw(t);
+        if (manual) vtrack.requestFrame();
         $('prog').style.width = Math.min(100, t / total() * 100) + '%';
-        if (t >= total() || (vid.ended && !extra())) return resolve();
-        requestAnimationFrame(tick);
-      };
-      tick();
+        if (t >= total() || (vid.ended && !extra() && t >= dur)) { clearInterval(iv); resolve(); }
+      }, 1000 / 30);
     });
     rec.stop(); await done; vid.pause(); aOut.gain.value = 1;
     const ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
@@ -336,6 +360,10 @@ $('export').onclick = async () => {
       ? 'Browser ini menyimpan sebagai WebM. Kalau aplikasi upload menolak, update Chrome supaya bisa MP4.'
       : `Ukuran ${(blob.size / 1048576).toFixed(1)} MB.`;
     const r = $('result'); r.src = resultUrl; r.classList.remove('hidden');
+    r.onloadedmetadata = () => {
+      if (isFinite(r.duration) && r.duration < total() - 1.5)
+        $('sheet-hint').textContent = `⚠️ Durasi hasil ${fmt(r.duration)} lebih pendek dari ${fmt(total())}. Ekspor ulang dan jaga layar tetap menyala.`;
+    };
     const file = new File([blob], name, { type: blob.type });
     const acts = $('sheet-actions');
     if (navigator.canShare?.({ files: [file] })) {
