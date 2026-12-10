@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f0f12">
+<title>Klipku Studio</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><img src="icon-192.png" alt=""><div><b>Klipku Studio</b><small>Logo &amp; CTA untuk klip</small></div></div>
+  <span class="ver" id="ver"></span>
+</header>
+
+<main>
+  <section class="stage" id="stage">
+    <div class="empty" id="empty">
+      <p>Pilih klip video hasil potongan (MP4/WebM).</p>
+      <label class="btn primary">Pilih video<input type="file" id="pick-video" accept="video/*" hidden></label>
+    </div>
+    <canvas id="cv" class="hidden"></canvas>
+    <div class="controls hidden" id="controls">
+      <button class="icon" id="play" aria-label="Putar">▶</button>
+      <input type="range" id="seek" min="0" max="1000" value="0">
+      <span id="time">0:00</span>
+    </div>
+    <label class="btn ghost sm hidden" id="change-video">Ganti video<input type="file" id="pick-video2" accept="video/*" hidden></label>
+  </section>
+
+  <nav class="tabs" id="tabs">
+    <button data-tab="brand" class="on">Brand</button>
+    <button data-tab="logo">Logo</button>
+    <button data-tab="cta">CTA</button>
+  </nav>
+
+  <section class="pane on" data-pane="brand">
+    <p class="hint">Simpan setelan logo + CTA per perusahaan klien, lalu tinggal pilih untuk tiap klip.</p>
+    <div class="chips" id="brands"></div>
+    <div class="row">
+      <input id="brand-name" maxlength="40" placeholder="Nama brand, mis. Toko ABC">
+      <button class="btn" id="brand-save">Simpan</button>
+    </div>
+  </section>
+
+  <section class="pane" data-pane="logo">
+    <div class="row between"><span class="lbl">Pasang logo</span><label class="sw"><input type="checkbox" id="logo-on"><i></i></label></div>
+    <div class="row">
+      <img id="logo-prev" class="logo-prev hidden" alt="">
+      <label class="btn">Pilih gambar logo<input type="file" id="pick-logo" accept="image/*" hidden></label>
+    </div>
+    <span class="lbl">Posisi</span>
+    <div class="seg" id="logo-pos">
+      <button data-v="tl">↖ Kiri atas</button><button data-v="tc">⬆ Tengah</button><button data-v="tr">↗ Kanan atas</button>
+      <button data-v="bl">↙ Kiri bawah</button><button data-v="bc">⬇ Tengah</button><button data-v="br">↘ Kanan bawah</button>
+    </div>
+    <label class="lbl">Ukuran <b id="logo-size-v"></b></label>
+    <input type="range" id="logo-size" min="5" max="50" step="1">
+    <label class="lbl">Opasitas <b id="logo-op-v"></b></label>
+    <input type="range" id="logo-op" min="10" max="100" step="5">
+  </section>
+
+  <section class="pane" data-pane="cta">
+    <div class="row between"><span class="lbl">CTA penutup</span><label class="sw"><input type="checkbox" id="cta-on"><i></i></label></div>
+    <span class="lbl">Template cepat</span>
+    <div class="chips" id="presets"></div>
+    <label class="lbl" for="cta-text">Teks utama</label>
+    <input id="cta-text" maxlength="60" placeholder="Follow @brand untuk klip lainnya">
+    <label class="lbl" for="cta-sub">Teks kecil / tombol</label>
+    <input id="cta-sub" maxlength="60" placeholder="www.brand.com">
+    <span class="lbl">Cara tampil</span>
+    <div class="seg two" id="cta-mode">
+      <button data-v="overlay">Menimpa akhir video</button><button data-v="extend">Tambah layar penutup</button>
+    </div>
+    <label class="lbl">Durasi <b id="cta-dur-v"></b></label>
+    <input type="range" id="cta-dur" min="1" max="8" step="0.5">
+    <label class="lbl">Gelapkan latar <b id="cta-dim-v"></b></label>
+    <input type="range" id="cta-dim" min="0" max="90" step="5">
+    <div class="row between"><span class="lbl">Teks kecil jadi tombol</span><label class="sw"><input type="checkbox" id="cta-pill"><i></i></label></div>
+    <div class="row between"><span class="lbl">Warna tombol</span><input type="color" id="cta-color"></div>
+    <div class="row between"><span class="lbl">Logo besar di tengah</span><label class="sw"><input type="checkbox" id="cta-logo"><i></i></label></div>
+  </section>
+</main>
+
+<footer class="bar">
+  <button class="btn primary block" id="export" disabled>Ekspor video</button>
+</footer>
+
+<div class="sheet hidden" id="sheet">
+  <div class="card">
+    <h3 id="sheet-title">Mengekspor…</h3>
+    <p class="hint" id="sheet-hint">Jangan matikan layar atau pindah aplikasi sampai selesai.</p>
+    <div class="prog"><i id="prog"></i></div>
+    <video id="result" class="hidden" controls playsinline></video>
+    <div class="row" id="sheet-actions"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<video id="vid" playsinline preload="auto" class="hidden"></video>
+<script src="app.js"></script>
+</body>
+</html>
