@@ -1,5 +1,12 @@
 # Klipku Studio — Changelog
 
+## v1.2 (10 Des 2026)
+- Cek update: ketuk label versi di kanan atas. Saat dibuka dan ada internet, aplikasi juga cek diam-diam (±200 byte); kalau ada versi baru, label berubah kuning "update!".
+- Tombol "Update sekarang" menghapus cache lama dan mengunduh ulang semua file langsung dari server, jadi tidak nyangkut di versi lama lagi.
+- File baru: version.json (WAJIB diupload; ubah angka versinya tiap rilis).
+- Pilihan ekspor: resolusi 1080p / 720p / 480p dan 60 / 45 / 30 fps. Bitrate menyesuaikan otomatis. Nama file hasil memuat resolusi & fps.
+- Preview dibuat 720p supaya lebih ringan di HP.
+
 ## v1.1 (10 Des 2026)
 - Teks CTA utama sekarang maks 160 huruf (dulu 60), teks kecil/tombol maks 100 huruf. Teks panjang otomatis turun baris dan hurufnya mengecil supaya tetap muat.
 - Tombol CTA bisa berisi beberapa baris.

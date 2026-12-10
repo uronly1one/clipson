@@ -1,11 +1,12 @@
 'use strict';
-const VERSION = '1.1';
+const VERSION = '1.2';
 const $ = (id) => document.getElementById(id);
 const vid = $('vid'), cv = $('cv'), g = cv.getContext('2d');
 
 // ---------- setelan ----------
 const DEF = {
   logo: { on: false, pos: 'tr', size: 18, op: 85 },
+  out: { res: 1080, fps: 30 },
   cta: { on: true, text: '', sub: '', mode: 'overlay', dur: 3, dim: 55, pill: true, color: '#f5b301', logo: true },
 };
 const PRESETS = [
@@ -21,7 +22,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
 };
 let S = store.get('ks-state', null) || structuredClone(DEF);
-S.logo = { ...DEF.logo, ...S.logo }; S.cta = { ...DEF.cta, ...S.cta };
+S.logo = { ...DEF.logo, ...S.logo }; S.out = { ...DEF.out, ...S.out }; S.cta = { ...DEF.cta, ...S.cta };
 let logoData = store.get('ks-logo', null);
 let brands = store.get('ks-brands', []);
 let activeBrand = store.get('ks-active', null);
@@ -154,12 +155,17 @@ function pickVideo(e) {
   vid.dataset.name = f.name.replace(/\.[^.]+$/, '');
 }
 $('pick-video').onchange = pickVideo; $('pick-video2').onchange = pickVideo;
+const srcShort = () => Math.min(vid.videoWidth, vid.videoHeight);
+function sizeCanvas(res) {
+  // res = sisi pendek (1080/720/480); tidak memperbesar melebihi video sumber
+  const k = Math.min(res, srcShort()) / srcShort();
+  cv.width = Math.round(vid.videoWidth * k / 2) * 2; cv.height = Math.round(vid.videoHeight * k / 2) * 2;
+}
 vid.onloadedmetadata = () => {
   dur = vid.duration;
   if (!isFinite(dur) || !dur) return toast('Video tidak bisa dibaca di HP ini.', true);
   // batasi resolusi kerja ke 1080 sisi pendek supaya ekspor lancar di HP
-  const k = Math.min(1, 1080 / Math.min(vid.videoWidth, vid.videoHeight));
-  cv.width = Math.round(vid.videoWidth * k / 2) * 2; cv.height = Math.round(vid.videoHeight * k / 2) * 2;
+  sizeCanvas(720); // preview cukup 720p supaya ringan
   ['empty'].forEach((id) => $(id).classList.add('hidden'));
   ['cv', 'controls', 'change-video'].forEach((id) => $(id).classList.remove('hidden'));
   $('export').disabled = false;
@@ -302,19 +308,57 @@ function ensureAudio() {
   src.connect(aDest); src.connect(aOut); aOut.connect(actx.destination);
 }
 function openSheet() {
+  document.querySelectorAll('.exp-opts').forEach((e) => e.remove());
+  $('prog').parentElement.classList.remove('hidden');
   $('sheet').classList.remove('hidden'); $('result').classList.add('hidden');
   $('sheet-actions').innerHTML = ''; $('prog').style.width = '0';
 }
 function closeSheet() { $('sheet').classList.add('hidden'); $('result').pause(); }
 
-$('export').onclick = async () => {
+$('export').onclick = () => {
   if (!dur || exporting) return;
   if (!S.logo.on && !(S.cta.on && S.cta.text.trim())) return toast('Nyalakan logo atau isi CTA dulu.', true);
   if (S.logo.on && !logoImg) return toast('Pilih gambar logo dulu.', true);
+  stopPreview(); openSheet();
+  $('sheet-title').textContent = 'Pengaturan ekspor';
+  $('prog').parentElement.classList.add('hidden');
+  const src = srcShort();
+  $('sheet-hint').textContent = `Video sumber ${src}p. Resolusi di atas sumber tidak menambah ketajaman.`;
+  const opts = document.createElement('div'); opts.className = 'exp-opts';
+  opts.innerHTML = `<span class="lbl">Resolusi</span><div class="seg" id="o-res">${[1080, 720, 480].map((r) =>
+    `<button data-v="${r}">${r}p${r > src ? ' ⤴' : ''}</button>`).join('')}</div>
+    <span class="lbl">Frame rate</span><div class="seg" id="o-fps">${[60, 45, 30].map((f) => `<button data-v="${f}">${f} fps</button>`).join('')}</div>
+    <p class="hint" id="o-note"></p>`;
+  $('sheet-actions').before(opts);
+  const paint = () => {
+    opts.querySelectorAll('#o-res button').forEach((b) => b.classList.toggle('on', +b.dataset.v === S.out.res));
+    opts.querySelectorAll('#o-fps button').forEach((b) => b.classList.toggle('on', +b.dataset.v === S.out.fps));
+    $('o-note').textContent = S.out.fps > 30
+      ? '60/45 fps lebih halus kalau video sumber juga 60 fps. HP kentang bisa patah-patah, pilih 30 fps kalau begitu.'
+      : '30 fps paling stabil dan ukuran file paling kecil.';
+  };
+  opts.onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.parentElement.id === 'o-res') S.out.res = +b.dataset.v; else S.out.fps = +b.dataset.v;
+    save(); paint();
+  };
+  paint();
+  const go = document.createElement('button'); go.className = 'btn primary'; go.textContent = 'Mulai ekspor';
+  go.onclick = () => { opts.remove(); $('prog').parentElement.classList.remove('hidden'); startExport(); };
+  const cl = document.createElement('button'); cl.className = 'btn ghost'; cl.textContent = 'Batal';
+  cl.onclick = () => { opts.remove(); $('prog').parentElement.classList.remove('hidden'); closeSheet(); };
+  $('sheet-actions').append(go, cl);
+};
+
+async function startExport() {
   const mime = pickMime();
-  if (!mime || !cv.captureStream) return toast('Browser ini belum bisa merekam video. Pakai Chrome terbaru.', true);
-  stopPreview(); exporting = true; openSheet();
-  $('sheet-title').textContent = 'Mengekspor…';
+  if (!mime || !cv.captureStream) { closeSheet(); return toast('Browser ini belum bisa merekam video. Pakai Chrome terbaru.', true); }
+  const FPS = S.out.fps;
+  sizeCanvas(S.out.res);
+  const short = Math.min(cv.width, cv.height);
+  const vbr = Math.round((short >= 1000 ? 8e6 : short >= 700 ? 5e6 : 2.5e6) * (FPS >= 60 ? 1.5 : FPS >= 45 ? 1.25 : 1));
+  exporting = true; $('sheet-actions').innerHTML = '';
+  $('sheet-title').textContent = `Mengekspor ${short}p · ${FPS} fps…`;
   $('sheet-hint').textContent = `Butuh ±${Math.ceil(total())} detik (real-time). Jangan matikan layar atau pindah aplikasi.`;
   let lock = null;
   try { lock = await navigator.wakeLock?.request('screen'); } catch {}
@@ -323,9 +367,9 @@ $('export').onclick = async () => {
     // captureStream(0) + requestFrame(): tiap frame yang digambar pasti masuk rekaman (fix video cuma beberapa detik di Android)
     let vtrack = cv.captureStream(0).getVideoTracks()[0];
     const manual = typeof vtrack.requestFrame === 'function';
-    if (!manual) { vtrack.stop(); vtrack = cv.captureStream(30).getVideoTracks()[0]; }
+    if (!manual) { vtrack.stop(); vtrack = cv.captureStream(FPS).getVideoTracks()[0]; }
     const stream = new MediaStream([vtrack, ...aDest.stream.getAudioTracks()]);
-    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8_000_000, audioBitsPerSecond: 160_000 });
+    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: vbr, audioBitsPerSecond: 160_000 });
     const chunks = []; rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     const done = new Promise((r) => (rec.onstop = r));
     vid.currentTime = 0; await new Promise((r) => (vid.onseeked = r)); vid.onseeked = () => { if (!playing) draw(); };
@@ -333,27 +377,27 @@ $('export').onclick = async () => {
     rec.start(500); await vid.play();
     let endT = 0, lastT = -1, stall = 0;
     await new Promise((resolve, reject) => {
-      // pakai timer 30 fps (bukan requestAnimationFrame) supaya ritme frame stabil di HP
+      // pakai timer sesuai fps pilihan (bukan requestAnimationFrame) supaya ritme frame stabil di HP
       const iv = setInterval(() => {
         let t;
         if (vid.ended || vid.currentTime >= dur - 0.02) { if (!endT) endT = performance.now(); t = dur + (performance.now() - endT) / 1000; }
         else t = vid.currentTime;
         // video macet (mis. HP menahan decoder) -> coba putar lagi
         if (!vid.ended && vid.paused) vid.play().catch(() => {});
-        if (Math.abs(t - lastT) < 1e-4) { if (++stall > 300) { clearInterval(iv); reject(new Error('Video macet saat diputar. Coba lagi dan jangan sentuh layar.')); return; } } else stall = 0;
+        if (Math.abs(t - lastT) < 1e-4) { if (++stall > FPS * 10) { clearInterval(iv); reject(new Error('Video macet saat diputar. Coba lagi dan jangan sentuh layar.')); return; } } else stall = 0;
         lastT = t;
         draw(t);
         if (manual) vtrack.requestFrame();
         $('prog').style.width = Math.min(100, t / total() * 100) + '%';
         if (t >= total() || (vid.ended && !extra() && t >= dur)) { clearInterval(iv); resolve(); }
-      }, 1000 / 30);
+      }, 1000 / FPS);
     });
     rec.stop(); await done; vid.pause(); aOut.gain.value = 1;
     const ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
     const blob = new Blob(chunks, { type: mime.split(';')[0] });
     if (resultUrl) URL.revokeObjectURL(resultUrl);
     resultUrl = URL.createObjectURL(blob);
-    const name = `${vid.dataset.name || 'klip'}-${(activeBrand || 'brand').replace(/[^\w-]+/g, '_')}.${ext}`;
+    const name = `${vid.dataset.name || 'klip'}-${(activeBrand || 'brand').replace(/[^\w-]+/g, '_')}-${short}p${FPS}.${ext}`;
     $('prog').style.width = '100%';
     $('sheet-title').textContent = 'Selesai ✅';
     $('sheet-hint').textContent = ext === 'webm'
@@ -382,13 +426,49 @@ $('export').onclick = async () => {
     if (aOut) aOut.gain.value = 1;
   } finally {
     exporting = false; lock?.release?.().catch(() => {});
-    seekTo(pt);
+    sizeCanvas(720); seekTo(pt);
   }
-};
+}
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && exporting) toast('Ekspor berhenti kalau aplikasi ditinggal. Ulangi bila hasilnya terpotong.', true);
 });
 
+// ---------- cek update ----------
+async function checkUpdate(manual) {
+  if (!navigator.onLine) { if (manual) toast('Sedang offline. Sambungkan internet untuk cek update.', true); return; }
+  try {
+    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+    const info = await r.json();
+    const newer = info.version.split('.').map(Number).reduce((d, n, i) => d || n - (VERSION.split('.').map(Number)[i] || 0), 0) > 0;
+    $('ver').classList.toggle('new', newer);
+    if (!newer) { if (manual) toast(`Sudah versi terbaru (v${VERSION}).`); return; }
+    if (!manual) { $('ver').textContent = `v${VERSION} • update!`; return; }
+    openSheet(); $('prog').parentElement.classList.add('hidden');
+    $('sheet-title').textContent = `Versi ${info.version} tersedia`;
+    $('sheet-hint').innerHTML = `Kamu pakai v${VERSION}.<br>` + (info.notes || []).map((n) => '• ' + esc(n)).join('<br>');
+    const up = document.createElement('button'); up.className = 'btn primary'; up.textContent = 'Update sekarang';
+    up.onclick = applyUpdate;
+    const cl = document.createElement('button'); cl.className = 'btn ghost'; cl.textContent = 'Nanti';
+    cl.onclick = () => { $('prog').parentElement.classList.remove('hidden'); closeSheet(); };
+    $('sheet-actions').append(up, cl);
+  } catch { if (manual) toast('Gagal cek update. Coba lagi nanti.', true); }
+}
+async function applyUpdate() {
+  $('sheet-title').textContent = 'Mengunduh update…';
+  try {
+    // hapus cache lama lalu unduh ulang semua file langsung dari server (lewati cache browser)
+    for (const k of await caches.keys()) await caches.delete(k);
+    const c = await caches.open('klipku-studio');
+    await Promise.all(['./', 'index.html', 'style.css', 'app.js', 'manifest.json', 'icon-192.png', 'icon-512.png']
+      .map(async (f) => { const r = await fetch(f, { cache: 'reload' }); if (r.ok) await c.put(f, r); }));
+    const reg = await navigator.serviceWorker?.getRegistration();
+    await reg?.update().catch(() => {});
+  } catch {}
+  location.replace(location.pathname + '?v=' + Date.now());
+}
+$('ver').onclick = () => checkUpdate(true);
+
 // ---------- mulai ----------
 fill(); loadLogo();
-if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {}));
+setTimeout(() => checkUpdate(false), 1500); // cek diam-diam (±200 byte) saat ada internet
