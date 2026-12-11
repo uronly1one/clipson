@@ -1,7 +1,1 @@
-{
-  "version": "1.2",
-  "notes": [
-    "Tombol cek update di pojok kanan atas (ketuk label versi)",
-    "Pilihan ekspor: 1080p / 720p / 480p dan 60 / 45 / 30 fps"
-  ]
-}
+{ "version": "1.0.1", "date": "2026-12-11" }

@@ -1,23 +1,36 @@
-# Klipku Studio — Changelog
+# Clip Editor — Changelog
 
-## v1.2 (10 Des 2026)
-- Cek update: ketuk label versi di kanan atas. Saat dibuka dan ada internet, aplikasi juga cek diam-diam (±200 byte); kalau ada versi baru, label berubah kuning "update!".
-- Tombol "Update sekarang" menghapus cache lama dan mengunduh ulang semua file langsung dari server, jadi tidak nyangkut di versi lama lagi.
-- File baru: version.json (WAJIB diupload; ubah angka versinya tiap rilis).
-- Pilihan ekspor: resolusi 1080p / 720p / 480p dan 60 / 45 / 30 fps. Bitrate menyesuaikan otomatis. Nama file hasil memuat resolusi & fps.
-- Preview dibuat 720p supaya lebih ringan di HP.
+## v1.0.1 — 11 Desember 2026
+- Semua file sekarang flat (tanpa folder): ikon dipindah ke folder utama agar mudah diunggah ke GitHub dari HP.
+- Ukuran default watermark teks sedikit diperbesar.
 
-## v1.1 (10 Des 2026)
-- Teks CTA utama sekarang maks 160 huruf (dulu 60), teks kecil/tombol maks 100 huruf. Teks panjang otomatis turun baris dan hurufnya mengecil supaya tetap muat.
-- Tombol CTA bisa berisi beberapa baris.
-- Offline penuh hemat kuota: setelah dibuka pertama kali, aplikasi tidak mengunduh apa pun lagi. Update hanya diunduh saat versi baru.
-- FIX: video hasil ekspor cuma beberapa detik (mis. 6 detik) padahal suara jalan sampai habis. Perekaman frame sekarang dipaksa stabil 30 fps dan video sumber tidak lagi "ditidurkan" oleh HP.
-- Peringatan otomatis kalau durasi hasil ekspor lebih pendek dari seharusnya.
+## v1.0.0 — 11 Desember 2026
+Rilis pertama. PWA "clip editor" ala dashboard KlipAja, tanpa token/langganan, kredit, kunci watermark, dan affiliate.
 
-## v1.0 (10 Des 2026)
-- PWA pendamping klipku untuk Android: buka klip hasil potongan, pasang logo + CTA, ekspor, bagikan.
-- Logo: 6 posisi (4 pojok + tengah atas/bawah), ukuran, opasitas.
-- CTA penutup: teks utama + teks kecil/tombol, 6 template cepat, mode "menimpa akhir video" atau "tambah layar penutup", durasi 1–8 detik, gelapkan latar, warna tombol, logo besar di tengah, animasi tombol berdenyut.
-- Profil Brand: simpan setelan logo + CTA per perusahaan klien.
-- Ekspor MP4 (Chrome baru) / WebM, tombol Bagikan langsung ke TikTok/WA/IG.
-- Offline penuh (service worker), tombol kembali tidak menutup aplikasi, teks tidak bisa diblok.
+**Buat Klip**
+- Unggah video dari HP/laptop (MP4 paling lancar), atau pakai ulang video yang sudah pernah diunggah.
+- Jumlah klip 1/3/6/10, durasi otomatis/±30/45/60/90 detik, rasio 9:16, 1:1, 4:5, 16:9.
+- Layout: Otomatis, Fokus Wajah (face tracking), Split (2 orang), Gameplay (facecam + game), Penuh (latar blur).
+- Transkripsi Whisper di perangkat dengan timestamp per kata (model diunduh sekali, lalu offline).
+- Bisa unggah subtitle .srt/.vtt untuk melewati transkripsi; bisa batasi menit yang dianalisis.
+- AI lokal memberi skor tiap momen (hook, emosi, kepadatan bicara, energi suara). Opsional: Gemini API key untuk pilih momen & judul lebih pintar.
+- Proses bisa dilanjutkan: transkrip tersimpan per menit, video yang sama tidak perlu ditranskrip ulang.
+
+**Klip Saya**
+- Kartu klip dengan skor, durasi, waktu mulai; Edit, Unduh, Bagikan (Web Share), Salin caption (judul + hashtag + sumber).
+- Klip disimpan di perangkat sampai dihapus — tanpa masa kedaluwarsa.
+
+**Editor (tanpa batas edit)**
+- Judul: teks hook, 8 gaya (Kartu, Sinema, Kutipan Terang, Boom + suara, Stiker, Neon, Berita, Ketik), warna, durasi, sembunyikan subtitle saat judul tampil.
+- Subtitle: 14 gaya, warna teks & sorot, ukuran, posisi, huruf; Koreksi kata, Nonaktifkan, Sensor (bisu + bip + bintang).
+- Video: Ubah momen, layout & rasio, Atur Layout gameplay, zoom, lacak wajah ulang.
+- Watermark sendiri (teks/logo) — bebas dinyalakan/dimatikan, tidak dikunci.
+- Musik latar milik sendiri + volume; Kartu ajakan di akhir (teks panjang otomatis mengecil, tidak terpotong).
+- Grafik: emoji, label teks, efek zoom, dengan waktu muncul.
+- Terapkan gaya ke klip lain dari video yang sama, jadikan gaya default, kembalikan ke versi asli.
+
+**Ekspor**
+- 1080p/720p/480p, 30/60 fps, MP4 bila browser mendukung (fallback WebM). Durasi hasil sama dengan durasi klip.
+
+**PWA**
+- Bisa di-install, jalan offline setelah dibuka sekali, cek pembaruan via version.json.

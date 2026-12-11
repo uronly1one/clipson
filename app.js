@@ -1,474 +1,652 @@
-'use strict';
-const VERSION = '1.2';
-const $ = (id) => document.getElementById(id);
-const vid = $('vid'), cv = $('cv'), g = cv.getContext('2d');
+// Clip Editor — UI utama
+const APP_VERSION = '1.0.1';
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = s => { s = Math.max(0, s || 0); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = Math.floor(s % 60); return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+const clone = o => JSON.parse(JSON.stringify(o));
+function toast(msg, ms = 2400) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.add('hidden'), ms); }
+function modal(html) { $('#modalCard').innerHTML = html; $('#modal').classList.remove('hidden'); return $('#modalCard'); }
+function closeModal() { $('#modal').classList.add('hidden'); $('#modalCard').innerHTML = ''; }
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal' && !$('#modal').dataset.lock) closeModal(); });
 
-// ---------- setelan ----------
-const DEF = {
-  logo: { on: false, pos: 'tr', size: 18, op: 85 },
-  out: { res: 1080, fps: 30 },
-  cta: { on: true, text: '', sub: '', mode: 'overlay', dur: 3, dim: 55, pill: true, color: '#f5b301', logo: true },
+const DEF_SETTINGS = { model: 'onnx-community/whisper-base_timestamped', device: 'auto', lang: 'indonesian', geminiKey: '', geminiModel: 'gemini-2.5-flash', res: 1080, fps: 30 };
+const DEF_STYLE = {
+  sub: { on: true, style: 'default', color: null, hi: null, size: 1, pos: 0.72, caseMode: 'auto' },
+  hook: { on: true, style: 'kartu', dur: 3, color: '#FACC15', hideSub: true },
+  wm: { on: false, type: 'text', text: '@akunmu', pos: 'tr', opacity: 0.8, size: 1, assetId: null },
+  cta: { on: false, text: 'Follow untuk klip seru lainnya!', sub: '', dur: 3, style: 'kartu', color: '#FACC15' },
 };
-const PRESETS = [
-  ['Follow akun', 'Follow untuk klip lainnya', '@akunbrand'],
-  ['Link di bio', 'Cek link di bio!', 'Promo terbatas'],
-  ['Website', 'Kunjungi website kami', 'www.brand.com'],
-  ['Download app', 'Download aplikasinya sekarang', 'Play Store & App Store'],
-  ['Full video', 'Tonton full video-nya', 'di channel YouTube kami'],
-  ['Order WA', 'Order sekarang via WhatsApp', '0812-xxxx-xxxx'],
-];
-const store = {
-  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
-};
-let S = store.get('ks-state', null) || structuredClone(DEF);
-S.logo = { ...DEF.logo, ...S.logo }; S.out = { ...DEF.out, ...S.out }; S.cta = { ...DEF.cta, ...S.cta };
-let logoData = store.get('ks-logo', null);
-let brands = store.get('ks-brands', []);
-let activeBrand = store.get('ks-active', null);
-let logoImg = null;
-const save = () => { store.set('ks-state', S); };
+const DUR = { auto: [20, 60, 35], 30: [22, 38, 30], 45: [35, 55, 45], 60: [48, 72, 60], 90: [70, 105, 90] };
+let S = { settings: { ...DEF_SETTINGS }, style: clone(DEF_STYLE), view: 'buat', job: null, editor: null, buat: null };
 
-function toast(msg, err) {
-  const t = $('toast'); t.textContent = msg; t.className = 'toast show' + (err ? ' err' : '');
-  clearTimeout(toast.h); toast.h = setTimeout(() => (t.className = 'toast'), 2600);
+// ---------- Navigasi ----------
+const TITLES = { buat: 'Buat Klip', klip: 'Klip Saya', gaya: 'Gaya Default', bantuan: 'Bantuan', pengaturan: 'Pengaturan', proses: 'Memproses', edit: 'Edit Klip' };
+async function go(view, arg) {
+  if (S.editor && S.editor.dirty && view !== 'edit') { if (!confirm('Perubahan belum disimpan. Tinggalkan editor?')) return; }
+  if (S.editor) { S.editor.player.destroy(); S.editor = null; }
+  if (S.job && S.job.running && view !== 'proses') { toast('Proses masih berjalan…'); view = 'proses'; }
+  S.view = view; $('#pageTitle').textContent = TITLES[view] || '';
+  const navKey = view === 'edit' ? 'klip' : view === 'proses' ? 'buat' : view;
+  $$('[data-nav]').forEach(b => b.classList.toggle('active', b.dataset.nav === navKey));
+  window.scrollTo(0, 0);
+  const V = { buat: viewBuat, klip: viewKlip, gaya: viewGaya, bantuan: viewBantuan, pengaturan: viewPengaturan, proses: viewProses, edit: viewEdit }[view];
+  await V(arg);
 }
-$('ver').textContent = 'v' + VERSION;
+$$('[data-nav]').forEach(b => b.addEventListener('click', () => go(b.dataset.nav)));
 
-// ---------- tombol kembali tidak keluar aplikasi ----------
-history.pushState({ k: 1 }, '');
-addEventListener('popstate', () => {
-  if (!$('sheet').classList.contains('hidden') && !exporting) closeSheet();
-  else toast('Gunakan tombol Home untuk keluar.');
-  history.pushState({ k: 1 }, '');
-});
+// ---------- Buat Klip ----------
+async function viewBuat(preVideoId) {
+  const videos = (await DB.all('videos')).sort((a, b) => b.createdAt - a.createdAt);
+  const B = S.buat = S.buat || { count: 3, dur: 'auto', layout: 'auto', ratio: '9:16', lang: S.settings.lang, ai: S.settings.geminiKey ? 'gemini' : 'lokal', from: '', to: '', source: '' };
+  B.subStyle = B.subStyle || S.style.sub.style; B.hookOn = B.hookOn ?? S.style.hook.on; B.hookStyle = B.hookStyle || S.style.hook.style;
+  if (preVideoId) { B.videoId = preVideoId; B.file = null; }
+  const v = $('#view');
+  v.innerHTML = `
+  <div class="card">
+    <div class="h2">Video jadi klip, otomatis.</div>
+    <p class="sub">Unggah video panjang. AI memilih momen terbaik, memotong jadi vertikal, mengikuti wajah, dan menempel subtitle per kata. Semua diproses di perangkatmu, gratis tanpa batas.</p>
+    <div id="srcBox"></div>
+    ${videos.length ? `<label class="label">Atau pakai video yang sudah pernah diunggah</label>
+    <select id="pickVid"><option value="">— pilih video —</option>${videos.map(x => `<option value="${x.id}" ${B.videoId === x.id ? 'selected' : ''}>${esc(x.name)} (${fmt(x.duration)})</option>`).join('')}</select>` : ''}
+    <label class="label">Sumber / kredit (opsional, ikut tersalin di caption)</label>
+    <input type="text" id="srcCredit" placeholder="mis. Podcast XYZ – YouTube" value="${esc(B.source)}">
+  </div>
 
-// ---------- tab ----------
-document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => {
-  document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
-  document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('on', p.dataset.pane === b.dataset.tab));
-});
+  <div class="card">
+    <label class="label" style="margin-top:0">Jumlah klip</label>
+    <div class="seg" id="segCount">${[1, 3, 6, 10].map(n => `<button data-v="${n}" class="${B.count == n ? 'on' : ''}">${n} klip</button>`).join('')}</div>
+    <label class="label">Durasi klip</label>
+    <div class="seg" id="segDur">${[['auto', 'Otomatis'], ['30', '±30 dtk'], ['45', '±45'], ['60', '±60'], ['90', '±90']].map(([k, l]) => `<button data-v="${k}" class="${B.dur == k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <label class="label">Layout</label>
+    <div class="layout-grid" id="layGrid">
+      ${[['auto', 'Otomatis', 'focus'], ['focus', 'Fokus Wajah', 'focus'], ['split', 'Split', 'split'], ['game', 'Gameplay', 'game'], ['fit', 'Penuh', 'fit']].map(([k, l, c]) => `<button class="layout-tile ${B.layout === k ? 'on' : ''}" data-v="${k}"><div class="lt ${c}"></div>${l}</button>`).join('')}
+    </div>
+    <label class="label">Rasio</label>
+    <div class="chips" id="chipRatio">${Object.keys(RATIOS).map(r => `<button class="chip ${B.ratio === r ? 'on' : ''}" data-v="${r}">${r}</button>`).join('')}</div>
+    <div class="row" style="margin-top:4px">
+      <div class="grow"><label class="label">Bahasa video</label>
+        <select id="selLang"><option value="indonesian">Indonesia</option><option value="english">Inggris</option><option value="javanese">Jawa</option><option value="malay">Melayu</option><option value="arabic">Arab</option><option value="auto">Deteksi otomatis</option></select></div>
+      <div class="grow"><label class="label">Pemilih momen</label>
+        <select id="selAI"><option value="lokal">AI lokal (offline)</option><option value="gemini" ${S.settings.geminiKey ? '' : 'disabled'}>Gemini ${S.settings.geminiKey ? '' : '(isi API key di Pengaturan)'}</option></select></div>
+    </div>
+    <label class="label">Bagian video yang dianalisis (menit, opsional — makin pendek makin cepat)</label>
+    <div class="row"><input type="number" id="rFrom" min="0" placeholder="dari menit 0" value="${esc(B.from)}" style="flex:1"><span class="dim">s/d</span><input type="number" id="rTo" min="0" placeholder="sampai akhir" value="${esc(B.to)}" style="flex:1"></div>
+  </div>
 
-// ---------- logo ----------
-function loadLogo() {
-  logoImg = null;
-  $('logo-prev').classList.toggle('hidden', !logoData);
-  if (!logoData) return draw();
-  const im = new Image();
-  im.onload = () => { logoImg = im; draw(); };
-  im.src = logoData; $('logo-prev').src = logoData;
-}
-$('pick-logo').onchange = (e) => {
-  const f = e.target.files[0]; e.target.value = '';
-  if (!f) return;
-  const im = new Image();
-  im.onload = () => {
-    // perkecil ke maks 600px supaya muat di penyimpanan HP
-    const k = Math.min(1, 600 / Math.max(im.width, im.height));
-    const c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
-    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-    logoData = c.toDataURL('image/png');
-    store.set('ks-logo', logoData);
-    S.logo.on = true; save(); fill(); loadLogo();
-    URL.revokeObjectURL(im.src);
-    toast('Logo dipasang.');
+  <div class="card">
+    <label class="label" style="margin-top:0">Gaya subtitle</label>
+    <div class="style-grid" id="subGrid"></div>
+    <div class="switch" style="margin-top:8px"><div><b>Judul hook</b><div class="small muted">Judul muncul di detik pertama agar penonton berhenti scroll.</div></div><input type="checkbox" id="hookOn" ${B.hookOn ? 'checked' : ''}></div>
+    <div class="chips" id="hookChips">${Object.entries(HOOK_STYLES).map(([k, n]) => `<button class="chip ${B.hookStyle === k ? 'on' : ''}" data-v="${k}">${n}</button>`).join('')}</div>
+    <label class="label">Subtitle sudah ada? (opsional .srt / .vtt — lewati transkripsi)</label>
+    <input type="file" id="srtFile" accept=".srt,.vtt,text/vtt">
+  </div>
+  <div class="sticky-cta"><button class="btn primary block" id="btnGo" style="padding:15px;font-size:16px">Buat klip</button></div>`;
+  $('#selLang').value = B.lang; $('#selAI').value = B.ai;
+  renderSrc();
+  function renderSrc() {
+    const box = $('#srcBox');
+    if (B.file) {
+      box.innerHTML = `<div class="file-info"><video src="${URL.createObjectURL(B.file)}" muted playsinline preload="metadata"></video><div class="grow"><b>${esc(B.file.name)}</b><div class="small muted">${(B.file.size / 1048576).toFixed(1)} MB</div></div><button class="icon-btn" id="rmFile" aria-label="Hapus">✕</button></div>`;
+      $('#rmFile').onclick = () => { B.file = null; renderSrc(); };
+    } else {
+      box.innerHTML = `<label class="drop" id="drop"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg><b>Unggah video</b><span class="small muted">MP4 dari galeri HP atau laptop. Ideal 5–120 menit, ada omongannya.</span><input type="file" id="vidFile" accept="video/*" hidden></label>`;
+      $('#vidFile').onchange = e => { if (e.target.files[0]) { B.file = e.target.files[0]; B.videoId = null; if ($('#pickVid')) $('#pickVid').value = ''; renderSrc(); } };
+      const d = $('#drop');
+      d.ondragover = e => { e.preventDefault(); d.classList.add('drag'); }; d.ondragleave = () => d.classList.remove('drag');
+      d.ondrop = e => { e.preventDefault(); d.classList.remove('drag'); const f = e.dataTransfer.files[0]; if (f && f.type.startsWith('video')) { B.file = f; B.videoId = null; renderSrc(); } };
+    }
+  }
+  if ($('#pickVid')) $('#pickVid').onchange = e => { B.videoId = e.target.value || null; if (B.videoId) { B.file = null; renderSrc(); } };
+  const seg = (id, key) => $$('#' + id + ' [data-v]').forEach(b => b.onclick = () => { B[key] = b.dataset.v; $$('#' + id + ' [data-v]').forEach(x => x.classList.toggle('on', x === b)); });
+  seg('segCount', 'count'); seg('segDur', 'dur'); seg('layGrid', 'layout'); seg('chipRatio', 'ratio'); seg('hookChips', 'hookStyle');
+  $('#hookOn').onchange = e => B.hookOn = e.target.checked;
+  $('#selLang').onchange = e => B.lang = e.target.value; $('#selAI').onchange = e => B.ai = e.target.value;
+  $('#rFrom').oninput = e => B.from = e.target.value; $('#rTo').oninput = e => B.to = e.target.value; $('#srcCredit').oninput = e => B.source = e.target.value;
+  styleGrid($('#subGrid'), B.subStyle, k => B.subStyle = k);
+  $('#btnGo').onclick = async () => {
+    if (!B.file && !B.videoId) return toast('Unggah video dulu');
+    B.srt = $('#srtFile').files[0] || null;
+    startJob(clone({ ...B, file: null, srt: null }), B.file, B.srt);
   };
-  im.onerror = () => toast('Gambar tidak bisa dibaca.', true);
-  im.src = URL.createObjectURL(f);
-};
-
-// ---------- form <-> state ----------
-function seg(id, key, obj) {
-  document.querySelectorAll(`#${id} button`).forEach((b) => {
-    b.classList.toggle('on', b.dataset.v === obj[key]);
-    b.onclick = () => { obj[key] = b.dataset.v; save(); fill(); draw(); syncDuration(); };
+}
+async function styleGrid(el, cur, onPick) {
+  await loadFonts();
+  el.innerHTML = Object.entries(SUB_STYLES).map(([k, st]) => `<button class="style-tile ${k === cur ? 'on' : ''}" data-k="${k}"><canvas width="180" height="240"></canvas>${st.name}</button>`).join('');
+  $$('.style-tile', el).forEach(b => {
+    const c = $('canvas', b), ctx = c.getContext('2d');
+    const g = ctx.createLinearGradient(0, 0, 180, 240); g.addColorStop(0, '#334155'); g.addColorStop(1, '#0f172a'); ctx.fillStyle = g; ctx.fillRect(0, 0, 180, 240);
+    const words = [{ w: 'contoh', s: 0, e: 0.4 }, { w: 'gaya', s: 0.4, e: 0.8 }, { w: 'teks', s: 0.8, e: 1.2 }];
+    const pages = buildPages(words, b.dataset.k); const t = SUB_STYLES[b.dataset.k].single ? 0.5 : 0.55;
+    drawSubtitle(ctx, 180, 240, pages, t + 0.3, { style: b.dataset.k, size: 1.25, pos: 0.55 });
+    b.onclick = () => { $$('.style-tile', el).forEach(x => x.classList.toggle('on', x === b)); onPick(b.dataset.k); };
   });
 }
-function fill() {
-  $('logo-on').checked = S.logo.on; $('logo-size').value = S.logo.size; $('logo-op').value = S.logo.op;
-  $('logo-size-v').textContent = S.logo.size + '% lebar video'; $('logo-op-v').textContent = S.logo.op + '%';
-  seg('logo-pos', 'pos', S.logo);
-  $('cta-on').checked = S.cta.on; $('cta-text').value = S.cta.text; $('cta-sub').value = S.cta.sub;
-  $('cta-dur').value = S.cta.dur; $('cta-dim').value = S.cta.dim; $('cta-pill').checked = S.cta.pill;
-  $('cta-color').value = S.cta.color; $('cta-logo').checked = S.cta.logo;
-  $('cta-dur-v').textContent = S.cta.dur + ' detik'; $('cta-dim-v').textContent = S.cta.dim + '%';
-  seg('cta-mode', 'mode', S.cta);
-  renderBrands();
-}
-const bind = (id, obj, key, conv = (v) => v, prop = 'value') => $(id).addEventListener('input', () => {
-  obj[key] = conv($(id)[prop]); save(); fill(); draw(); syncDuration();
-});
-bind('logo-on', S.logo, 'on', Boolean, 'checked');
-bind('logo-size', S.logo, 'size', Number); bind('logo-op', S.logo, 'op', Number);
-bind('cta-on', S.cta, 'on', Boolean, 'checked');
-bind('cta-text', S.cta, 'text'); bind('cta-sub', S.cta, 'sub');
-bind('cta-dur', S.cta, 'dur', Number); bind('cta-dim', S.cta, 'dim', Number);
-bind('cta-pill', S.cta, 'pill', Boolean, 'checked'); bind('cta-color', S.cta, 'color');
-bind('cta-logo', S.cta, 'logo', Boolean, 'checked');
 
-$('presets').innerHTML = PRESETS.map((p, i) => `<button class="chip" data-i="${i}">${p[0]}</button>`).join('');
-$('presets').onclick = (e) => {
-  const b = e.target.closest('.chip'); if (!b) return;
-  const p = PRESETS[b.dataset.i]; S.cta.text = p[1]; S.cta.sub = p[2]; S.cta.on = true;
-  save(); fill(); draw(); toast('Ganti teksnya sesuai brand klien ya.');
-};
-
-// ---------- profil brand ----------
-const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-function renderBrands() {
-  $('brands').innerHTML = brands.length
-    ? brands.map((b, i) => `<span class="chip${b.name === activeBrand ? ' on' : ''}" data-i="${i}">${esc(b.name)}<b class="x" data-del="${i}">×</b></span>`).join('')
-    : '<span class="hint">Belum ada brand tersimpan.</span>';
-}
-$('brands').onclick = (e) => {
-  const del = e.target.dataset.del;
-  if (del !== undefined) {
-    if (!confirm(`Hapus brand "${brands[del].name}"?`)) return;
-    brands.splice(del, 1); store.set('ks-brands', brands); renderBrands(); return;
-  }
-  const c = e.target.closest('.chip'); if (!c) return;
-  const b = brands[c.dataset.i];
-  Object.assign(S.logo, b.logo); Object.assign(S.cta, b.cta);
-  logoData = b.logoData || null; store.set('ks-logo', logoData);
-  activeBrand = b.name; store.set('ks-active', activeBrand);
-  save(); fill(); loadLogo(); syncDuration(); toast(`Setelan "${b.name}" dipakai.`);
-};
-$('brand-save').onclick = () => {
-  const name = $('brand-name').value.trim();
-  if (!name) return toast('Isi nama brand dulu.', true);
-  const item = { name, logo: { ...S.logo }, cta: { ...S.cta }, logoData };
-  const i = brands.findIndex((b) => b.name === name);
-  if (i >= 0) brands[i] = item; else brands.push(item);
-  if (!store.set('ks-brands', brands)) { brands = store.get('ks-brands', []); return toast('Penyimpanan HP penuh. Hapus brand lama dulu.', true); }
-  activeBrand = name; store.set('ks-active', name); $('brand-name').value = '';
-  renderBrands(); toast(`Brand "${name}" disimpan.`);
-};
-
-// ---------- video ----------
-let dur = 0, vUrl = null;
-function pickVideo(e) {
-  const f = e.target.files[0]; e.target.value = '';
-  if (!f) return;
-  if (vUrl) URL.revokeObjectURL(vUrl);
-  vUrl = URL.createObjectURL(f);
-  vid.src = vUrl;
-  vid.dataset.name = f.name.replace(/\.[^.]+$/, '');
-}
-$('pick-video').onchange = pickVideo; $('pick-video2').onchange = pickVideo;
-const srcShort = () => Math.min(vid.videoWidth, vid.videoHeight);
-function sizeCanvas(res) {
-  // res = sisi pendek (1080/720/480); tidak memperbesar melebihi video sumber
-  const k = Math.min(res, srcShort()) / srcShort();
-  cv.width = Math.round(vid.videoWidth * k / 2) * 2; cv.height = Math.round(vid.videoHeight * k / 2) * 2;
-}
-vid.onloadedmetadata = () => {
-  dur = vid.duration;
-  if (!isFinite(dur) || !dur) return toast('Video tidak bisa dibaca di HP ini.', true);
-  // batasi resolusi kerja ke 1080 sisi pendek supaya ekspor lancar di HP
-  sizeCanvas(720); // preview cukup 720p supaya ringan
-  ['empty'].forEach((id) => $(id).classList.add('hidden'));
-  ['cv', 'controls', 'change-video'].forEach((id) => $(id).classList.remove('hidden'));
-  $('export').disabled = false;
-  syncDuration();
-  seekTo(Math.max(0, total() - Math.min(1, S.cta.dur / 2)));
-};
-vid.onerror = () => toast('Format video tidak didukung browser. Coba file MP4.', true);
-const extra = () => (S.cta.on && S.cta.text.trim() && S.cta.mode === 'extend' ? S.cta.dur : 0);
-const total = () => dur + extra();
-let pt = 0; // waktu preview (detik, bisa melewati durasi video saat layar penutup)
-const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-function syncDuration() { if (dur) $('time').textContent = `${fmt(pt)} / ${fmt(total())}`; }
-function seekTo(t) {
-  pt = Math.max(0, Math.min(total(), t));
-  $('seek').value = Math.round(pt / total() * 1000);
-  vid.currentTime = Math.min(pt, dur - 0.04);
-  syncDuration();
-}
-vid.onseeked = () => { if (!playing) draw(); };
-$('seek').oninput = () => { stopPreview(); seekTo($('seek').value / 1000 * total()); };
-
-let playing = false, raf = 0, endAt = 0;
-function stopPreview() { playing = false; cancelAnimationFrame(raf); vid.pause(); $('play').textContent = '▶'; }
-$('play').onclick = async () => {
-  if (playing) return stopPreview();
-  if (pt >= total() - 0.05) seekTo(0);
-  playing = true; $('play').textContent = '❚❚'; endAt = 0;
-  if (pt < dur) { try { await vid.play(); } catch { stopPreview(); return toast('Tidak bisa memutar video.', true); } }
-  else endAt = performance.now() - (pt - dur) * 1000;
-  const loop = () => {
-    if (!playing) return;
-    if (vid.ended || pt >= dur - 0.05 && vid.paused) { if (!endAt) endAt = performance.now(); pt = dur + (performance.now() - endAt) / 1000; }
-    else pt = vid.currentTime;
-    if (pt >= total()) { pt = total(); draw(); stopPreview(); syncDuration(); return; }
-    draw(); $('seek').value = Math.round(pt / total() * 1000); syncDuration();
-    raf = requestAnimationFrame(loop);
-  };
-  loop();
-};
-
-// ---------- gambar 1 frame ----------
-function wrap(text, maxW) {
-  const words = text.split(/\s+/), lines = []; let line = '';
-  for (const w of words) {
-    const test = line ? line + ' ' + w : w;
-    if (g.measureText(test).width > maxW && line) { lines.push(line); line = w; } else line = test;
-  }
-  if (line) lines.push(line);
-  return lines;
-}
-function rrect(x, y, w, h, r) {
-  g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
-  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
-}
-function draw(t = pt) {
-  if (!dur) return;
-  const W = cv.width, H = cv.height, c = S.cta, L = S.logo;
-  g.globalAlpha = 1;
-  g.drawImage(vid, 0, 0, W, H);
-  const ctaOn = c.on && c.text.trim();
-  const cs = c.mode === 'extend' ? dur : Math.max(0, dur - c.dur);
-  const inCta = ctaOn && t >= cs;
-  const a = inCta ? Math.min(1, (t - cs) / 0.35) : 0;
-  const bigLogo = inCta && c.logo && logoImg;
-  const base = Math.min(W, H);
-
-  if (L.on && logoImg && !bigLogo) {
-    const lw = W * L.size / 100, lh = lw * logoImg.height / logoImg.width, m = base * 0.035;
-    const x = L.pos[1] === 'l' ? m : L.pos[1] === 'r' ? W - lw - m : (W - lw) / 2;
-    const y = L.pos[0] === 't' ? m : H - lh - m;
-    g.globalAlpha = L.op / 100; g.drawImage(logoImg, x, y, lw, lh); g.globalAlpha = 1;
-  }
-  if (!inCta) return;
-  if (c.dim > 0) { g.fillStyle = `rgba(0,0,0,${(c.dim / 100) * a})`; g.fillRect(0, 0, W, H); }
-  g.globalAlpha = a;
-  g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.lineJoin = 'round'; g.strokeStyle = 'rgba(0,0,0,.85)';
-  // teks panjang: huruf mengecil otomatis supaya maksimal 4 baris
-  let fs = Math.round(base * 0.072), lines;
-  for (;;) {
-    g.font = `800 ${fs}px system-ui,Roboto,sans-serif`;
-    lines = wrap(c.text.trim(), W * 0.86);
-    if (lines.length <= 4 || fs <= base * 0.042) break;
-    fs = Math.round(fs * 0.92);
-  }
-  const sub = c.sub.trim(), ss = Math.round(Math.max(fs * 0.62, base * 0.036));
-  g.font = `700 ${ss}px system-ui,Roboto,sans-serif`;
-  const subLines = sub ? wrap(sub, W * (c.pill ? 0.72 : 0.84)) : [];
-  const subLH = ss * 1.25, padY = c.pill ? ss * 0.55 : 0;
-  // susun vertikal: [logo] [teks] [tombol], seluruh blok di tengah layar
-  let lw = 0, lh = 0;
-  if (bigLogo) { lw = Math.min(W * 0.42, H * 0.2 * logoImg.width / logoImg.height); lh = lw * logoImg.height / logoImg.width; }
-  const gap = base * 0.045, textH = lines.length * fs * 1.2;
-  const subH = subLines.length ? subLines.length * subLH + padY * 2 : 0;
-  let top = (H - (lh ? lh + gap : 0) - textH - (subH ? subH + gap : 0)) / 2;
-  if (bigLogo) { g.drawImage(logoImg, (W - lw) / 2, top, lw, lh); top += lh + gap; }
-  g.font = `800 ${fs}px system-ui,Roboto,sans-serif`;
-  g.lineWidth = Math.max(3, fs * 0.14); g.fillStyle = '#fff';
-  let y = top + fs * 0.6;
-  for (const ln of lines) { g.strokeText(ln, W / 2, y); g.fillText(ln, W / 2, y); y += fs * 1.2; }
-  if (subLines.length) {
-    g.font = `700 ${ss}px system-ui,Roboto,sans-serif`;
-    const cy = top + textH + gap + subH / 2;
-    const ly0 = cy - (subLines.length - 1) * subLH / 2;
-    if (c.pill) {
-      const tw = Math.max(...subLines.map((l) => g.measureText(l).width));
-      const pw = tw + ss * 2.2, ph = subH, r = Math.min(ph / 2, ss * 1.1);
-      // animasi kecil "berdenyut" agar mata tertarik ke tombol
-      const pulse = 1 + 0.035 * Math.sin((t - cs) * 6) * a;
-      g.save(); g.translate(W / 2, cy); g.scale(pulse, pulse);
-      g.fillStyle = c.color; rrect(-pw / 2, -ph / 2, pw, ph, r); g.fill();
-      g.fillStyle = contrast(c.color);
-      subLines.forEach((l, i) => g.fillText(l, 0, ly0 - cy + i * subLH + 1));
-      g.restore();
+// ---------- Proses ----------
+const STEPS = [['simpan', 'Menyiapkan video'], ['audio', 'Mengambil audio'], ['asr', 'Transkripsi suara jadi teks'], ['ai', 'AI memilih momen terbaik'], ['face', 'Face tracking, layout & thumbnail'], ['selesai', 'Klip siap']];
+async function startJob(B, file, srt) {
+  S.job = { B, running: true, steps: {}, abort: { cancelled: false }, error: null };
+  await go('proses');
+  const J = S.job; const st = (k, state, d, p) => { J.steps[k] = { state, d, p }; if (S.view === 'proses') renderSteps(); };
+  try {
+    navigator.storage && navigator.storage.persist && navigator.storage.persist();
+    // 1. simpan video
+    let vid;
+    if (file) {
+      st('simpan', 'run', 'Menyimpan ke penyimpanan perangkat…');
+      const meta = await videoMeta(file);
+      vid = { id: uid(), name: file.name, blob: file, type: file.type, size: file.size, duration: meta.duration, w: meta.w, h: meta.h, source: B.source, createdAt: Date.now() };
+      await DB.put('videos', vid); B.videoId = vid.id;
+    } else { vid = await DB.get('videos', B.videoId); if (B.source) { vid.source = B.source; await DB.put('videos', vid); } }
+    st('simpan', 'done', `${vid.name} · ${fmt(vid.duration)}`);
+    // 2–3. transkrip
+    let tr = await DB.get('transcripts', vid.id);
+    const from = B.from ? +B.from * 60 : 0, to = B.to ? +B.to * 60 : vid.duration;
+    const covered = tr && tr.complete && tr.from <= from + 1 && tr.to >= to - 1;
+    if (srt) {
+      st('audio', 'done', 'Dilewati (pakai subtitle)'); st('asr', 'run', 'Membaca subtitle…');
+      const words = parseSRT(await srt.text()); if (!words.length) throw new Error('File subtitle kosong / tidak terbaca');
+      tr = { id: vid.id, words, energy: tr ? tr.energy : [], from: 0, to: vid.duration, complete: true, srt: true }; await DB.put('transcripts', tr);
+      st('asr', 'done', `${words.length} kata dari subtitle`);
+    } else if (covered) {
+      st('audio', 'done', 'Memakai hasil sebelumnya'); st('asr', 'done', `${tr.words.length} kata (tersimpan)`);
     } else {
-      g.lineWidth = Math.max(2, ss * 0.14); g.fillStyle = '#fff';
-      subLines.forEach((l, i) => { g.strokeText(l, W / 2, ly0 + i * subLH); g.fillText(l, W / 2, ly0 + i * subLH); });
+      st('audio', 'run', 'Membaca audio…', 0);
+      const { pcm } = await extractAudio(file || vid.blob, vid.duration, p => st('audio', 'run', `Membaca audio… ${Math.round(p * 100)}%`, p));
+      const energy = energyOf(pcm);
+      st('audio', 'done', `${fmt(pcm.length / SR)} audio`);
+      const resume = tr && !tr.complete && tr.from === from && tr.lang === B.lang ? tr : null;
+      st('asr', 'run', 'Memuat model AI suara…', 0);
+      const words = await transcribe(pcm, {
+        settings: S.settings, lang: B.lang, from, to, resume, abort: J.abort,
+        onPartial: (w, done) => DB.put('transcripts', { id: vid.id, words: w, energy, from, to, doneUntil: done, complete: false, lang: B.lang }),
+      }, p => {
+        if (p.phase === 'model') st('asr', 'run', `Mengunduh model AI (sekali saja, lalu offline)… ${Math.round(p.p * 100)}%`, p.p);
+        else { const rem = ((1 - p.p) * (to - from)) / Math.max(0.05, p.speed); st('asr', 'run', `${Math.round(p.p * 100)}% · ${p.device === 'webgpu' ? 'GPU' : 'CPU'} · sisa ±${fmt(rem)}`, p.p); }
+      });
+      if (!words.length) throw new Error('Tidak ada suara bicara yang terdeteksi');
+      tr = { id: vid.id, words, energy, from, to, doneUntil: to, complete: true, lang: B.lang }; await DB.put('transcripts', tr);
+      st('asr', 'done', `${words.length} kata`);
     }
-  }
-  g.globalAlpha = 1;
-}
-function contrast(hex) {
-  const n = parseInt(hex.slice(1), 16), r = n >> 16, gg = (n >> 8) & 255, b = n & 255;
-  return (r * 299 + gg * 587 + b * 114) / 1000 > 150 ? '#111' : '#fff';
-}
-
-// ---------- ekspor (rekam kanvas + audio, waktu nyata) ----------
-let exporting = false, actx = null, aDest = null, aOut = null, resultUrl = null;
-function pickMime() {
-  const list = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a', 'video/mp4',
-    'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
-  return list.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
-}
-function ensureAudio() {
-  if (actx) return;
-  actx = new (window.AudioContext || window.webkitAudioContext)();
-  const src = actx.createMediaElementSource(vid);
-  aDest = actx.createMediaStreamDestination();
-  aOut = actx.createGain();
-  src.connect(aDest); src.connect(aOut); aOut.connect(actx.destination);
-}
-function openSheet() {
-  document.querySelectorAll('.exp-opts').forEach((e) => e.remove());
-  $('prog').parentElement.classList.remove('hidden');
-  $('sheet').classList.remove('hidden'); $('result').classList.add('hidden');
-  $('sheet-actions').innerHTML = ''; $('prog').style.width = '0';
-}
-function closeSheet() { $('sheet').classList.add('hidden'); $('result').pause(); }
-
-$('export').onclick = () => {
-  if (!dur || exporting) return;
-  if (!S.logo.on && !(S.cta.on && S.cta.text.trim())) return toast('Nyalakan logo atau isi CTA dulu.', true);
-  if (S.logo.on && !logoImg) return toast('Pilih gambar logo dulu.', true);
-  stopPreview(); openSheet();
-  $('sheet-title').textContent = 'Pengaturan ekspor';
-  $('prog').parentElement.classList.add('hidden');
-  const src = srcShort();
-  $('sheet-hint').textContent = `Video sumber ${src}p. Resolusi di atas sumber tidak menambah ketajaman.`;
-  const opts = document.createElement('div'); opts.className = 'exp-opts';
-  opts.innerHTML = `<span class="lbl">Resolusi</span><div class="seg" id="o-res">${[1080, 720, 480].map((r) =>
-    `<button data-v="${r}">${r}p${r > src ? ' ⤴' : ''}</button>`).join('')}</div>
-    <span class="lbl">Frame rate</span><div class="seg" id="o-fps">${[60, 45, 30].map((f) => `<button data-v="${f}">${f} fps</button>`).join('')}</div>
-    <p class="hint" id="o-note"></p>`;
-  $('sheet-actions').before(opts);
-  const paint = () => {
-    opts.querySelectorAll('#o-res button').forEach((b) => b.classList.toggle('on', +b.dataset.v === S.out.res));
-    opts.querySelectorAll('#o-fps button').forEach((b) => b.classList.toggle('on', +b.dataset.v === S.out.fps));
-    $('o-note').textContent = S.out.fps > 30
-      ? '60/45 fps lebih halus kalau video sumber juga 60 fps. HP kentang bisa patah-patah, pilih 30 fps kalau begitu.'
-      : '30 fps paling stabil dan ukuran file paling kecil.';
-  };
-  opts.onclick = (e) => {
-    const b = e.target.closest('button'); if (!b) return;
-    if (b.parentElement.id === 'o-res') S.out.res = +b.dataset.v; else S.out.fps = +b.dataset.v;
-    save(); paint();
-  };
-  paint();
-  const go = document.createElement('button'); go.className = 'btn primary'; go.textContent = 'Mulai ekspor';
-  go.onclick = () => { opts.remove(); $('prog').parentElement.classList.remove('hidden'); startExport(); };
-  const cl = document.createElement('button'); cl.className = 'btn ghost'; cl.textContent = 'Batal';
-  cl.onclick = () => { opts.remove(); $('prog').parentElement.classList.remove('hidden'); closeSheet(); };
-  $('sheet-actions').append(go, cl);
-};
-
-async function startExport() {
-  const mime = pickMime();
-  if (!mime || !cv.captureStream) { closeSheet(); return toast('Browser ini belum bisa merekam video. Pakai Chrome terbaru.', true); }
-  const FPS = S.out.fps;
-  sizeCanvas(S.out.res);
-  const short = Math.min(cv.width, cv.height);
-  const vbr = Math.round((short >= 1000 ? 8e6 : short >= 700 ? 5e6 : 2.5e6) * (FPS >= 60 ? 1.5 : FPS >= 45 ? 1.25 : 1));
-  exporting = true; $('sheet-actions').innerHTML = '';
-  $('sheet-title').textContent = `Mengekspor ${short}p · ${FPS} fps…`;
-  $('sheet-hint').textContent = `Butuh ±${Math.ceil(total())} detik (real-time). Jangan matikan layar atau pindah aplikasi.`;
-  let lock = null;
-  try { lock = await navigator.wakeLock?.request('screen'); } catch {}
-  try {
-    ensureAudio(); await actx.resume(); aOut.gain.value = 0; // jangan bunyi di speaker saat merekam
-    // captureStream(0) + requestFrame(): tiap frame yang digambar pasti masuk rekaman (fix video cuma beberapa detik di Android)
-    let vtrack = cv.captureStream(0).getVideoTracks()[0];
-    const manual = typeof vtrack.requestFrame === 'function';
-    if (!manual) { vtrack.stop(); vtrack = cv.captureStream(FPS).getVideoTracks()[0]; }
-    const stream = new MediaStream([vtrack, ...aDest.stream.getAudioTracks()]);
-    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: vbr, audioBitsPerSecond: 160_000 });
-    const chunks = []; rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-    const done = new Promise((r) => (rec.onstop = r));
-    vid.currentTime = 0; await new Promise((r) => (vid.onseeked = r)); vid.onseeked = () => { if (!playing) draw(); };
-    draw(0);
-    rec.start(500); await vid.play();
-    let endT = 0, lastT = -1, stall = 0;
-    await new Promise((resolve, reject) => {
-      // pakai timer sesuai fps pilihan (bukan requestAnimationFrame) supaya ritme frame stabil di HP
-      const iv = setInterval(() => {
-        let t;
-        if (vid.ended || vid.currentTime >= dur - 0.02) { if (!endT) endT = performance.now(); t = dur + (performance.now() - endT) / 1000; }
-        else t = vid.currentTime;
-        // video macet (mis. HP menahan decoder) -> coba putar lagi
-        if (!vid.ended && vid.paused) vid.play().catch(() => {});
-        if (Math.abs(t - lastT) < 1e-4) { if (++stall > FPS * 10) { clearInterval(iv); reject(new Error('Video macet saat diputar. Coba lagi dan jangan sentuh layar.')); return; } } else stall = 0;
-        lastT = t;
-        draw(t);
-        if (manual) vtrack.requestFrame();
-        $('prog').style.width = Math.min(100, t / total() * 100) + '%';
-        if (t >= total() || (vid.ended && !extra() && t >= dur)) { clearInterval(iv); resolve(); }
-      }, 1000 / FPS);
-    });
-    rec.stop(); await done; vid.pause(); aOut.gain.value = 1;
-    const ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
-    const blob = new Blob(chunks, { type: mime.split(';')[0] });
-    if (resultUrl) URL.revokeObjectURL(resultUrl);
-    resultUrl = URL.createObjectURL(blob);
-    const name = `${vid.dataset.name || 'klip'}-${(activeBrand || 'brand').replace(/[^\w-]+/g, '_')}-${short}p${FPS}.${ext}`;
-    $('prog').style.width = '100%';
-    $('sheet-title').textContent = 'Selesai ✅';
-    $('sheet-hint').textContent = ext === 'webm'
-      ? 'Browser ini menyimpan sebagai WebM. Kalau aplikasi upload menolak, update Chrome supaya bisa MP4.'
-      : `Ukuran ${(blob.size / 1048576).toFixed(1)} MB.`;
-    const r = $('result'); r.src = resultUrl; r.classList.remove('hidden');
-    r.onloadedmetadata = () => {
-      if (isFinite(r.duration) && r.duration < total() - 1.5)
-        $('sheet-hint').textContent = `⚠️ Durasi hasil ${fmt(r.duration)} lebih pendek dari ${fmt(total())}. Ekspor ulang dan jaga layar tetap menyala.`;
-    };
-    const file = new File([blob], name, { type: blob.type });
-    const acts = $('sheet-actions');
-    if (navigator.canShare?.({ files: [file] })) {
-      const sh = document.createElement('button'); sh.className = 'btn primary'; sh.textContent = 'Bagikan';
-      sh.onclick = () => navigator.share({ files: [file], title: name }).catch(() => {});
-      acts.append(sh);
+    // 4. pilih momen
+    st('ai', 'run', 'Memberi skor setiap momen…');
+    const [minD, maxD, target] = DUR[B.dur]; const o = { count: +B.count, minD, maxD, target };
+    const words = tr.words.filter(w => w.s >= from && w.e <= to + 0.5);
+    let moments = null;
+    if (B.ai === 'gemini' && S.settings.geminiKey) {
+      try { moments = await selectGemini(words, o, S.settings); } catch (e) { console.warn(e); toast('Gemini gagal, pakai AI lokal'); }
     }
-    const dl = document.createElement('a'); dl.className = 'btn'; dl.textContent = 'Simpan'; dl.href = resultUrl; dl.download = name;
-    const cl = document.createElement('button'); cl.className = 'btn ghost'; cl.textContent = 'Tutup'; cl.onclick = closeSheet;
-    acts.append(dl, cl);
+    if (!moments || !moments.length) moments = selectLocal(words, tr.energy, o);
+    if (!moments.length) throw new Error('Tidak menemukan momen yang cocok');
+    st('ai', 'done', `${moments.length} momen terpilih`);
+    // 5. face tracking + thumbnail
+    st('face', 'run', 'Menganalisis wajah…', 0);
+    const v = await newVideoEl(await videoURL(vid.id));
+    const existing = (await DB.all('clips')).filter(c => c.videoId === vid.id).length;
+    for (let i = 0; i < moments.length; i++) {
+      const m = moments[i];
+      const fa = await analyzeFaces(v, m.start, m.end, p => st('face', 'run', `Klip ${i + 1}/${moments.length}: melacak wajah ${Math.round(p * 100)}%`, (i + p) / moments.length));
+      const portrait = vid.h > vid.w;
+      const layout = B.layout === 'auto' ? (portrait ? 'focus' : (fa ? fa.auto : 'focus')) : B.layout;
+      const clip = {
+        id: uid(), videoId: vid.id, n: existing + i + 1, start: +m.start.toFixed(2), end: +m.end.toFixed(2), score: m.score, title: m.title, hashtags: m.hashtags || [],
+        layout, ratio: B.ratio, track: fa ? fa.track : [], split: fa ? fa.split : { a: 0.3, b: 0.7 },
+        game: { cam: (fa && fa.cam) || { x: 0, y: 0, w: 0.3, h: 0.36 }, gx: 0.5, full: false, split: 0.38 }, focusMode: 'auto', manualX: 0.5, zoom: 1,
+        words: tr.words.filter(w => w.s >= m.start - 0.01 && w.e <= m.end + 0.3).map(w => ({ ...w })),
+        sub: { ...S.style.sub, style: B.subStyle }, hook: { ...S.style.hook, on: B.hookOn, style: B.hookStyle, text: m.title },
+        wm: { ...S.style.wm }, cta: { ...S.style.cta }, music: null, overlays: [], createdAt: Date.now() + i, edited: false,
+      };
+      clip.thumb = await makeThumb(v, clip);
+      clip.original = snapshot(clip);
+      await DB.put('clips', clip);
+    }
+    v.removeAttribute('src'); v.load();
+    st('face', 'done', 'Layout dipilih per klip'); st('selesai', 'done', 'Buka Klip Saya untuk cek & unduh');
+    J.running = false; J.done = true; if (S.view === 'proses') renderSteps();
+    toast('Klip siap!');
   } catch (e) {
-    $('sheet-title').textContent = 'Gagal ekspor';
-    $('sheet-hint').textContent = e.message || String(e);
-    const cl = document.createElement('button'); cl.className = 'btn'; cl.textContent = 'Tutup'; cl.onclick = closeSheet;
-    $('sheet-actions').append(cl);
-    if (aOut) aOut.gain.value = 1;
-  } finally {
-    exporting = false; lock?.release?.().catch(() => {});
-    sizeCanvas(720); seekTo(pt);
+    console.error(e); J.running = false; J.error = e.message || String(e);
+    const k = STEPS.find(([k]) => J.steps[k] && J.steps[k].state === 'run'); if (k) J.steps[k[0]].state = 'err';
+    if (S.view === 'proses') renderSteps();
   }
 }
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden && exporting) toast('Ekspor berhenti kalau aplikasi ditinggal. Ulangi bila hasilnya terpotong.', true);
-});
+function videoMeta(file) {
+  return new Promise((res) => { const v = document.createElement('video'); v.preload = 'metadata'; v.muted = true; v.src = URL.createObjectURL(file);
+    v.onloadedmetadata = () => { res({ duration: v.duration, w: v.videoWidth, h: v.videoHeight }); URL.revokeObjectURL(v.src); };
+    v.onerror = () => res({ duration: 0, w: 1920, h: 1080 }); });
+}
+async function viewProses() {
+  $('#view').innerHTML = `<div class="card"><div class="h2">Sedang membuat klip</div><p class="sub">Biarkan layar menyala dan aplikasi tetap terbuka. Transkripsi berjalan di perangkatmu, jadi kecepatannya tergantung HP.</p><ul class="steps" id="steps"></ul><div id="jobFoot" style="margin-top:14px"></div></div>`;
+  renderSteps();
+}
+function renderSteps() {
+  const J = S.job; if (!J || !$('#steps')) return;
+  $('#steps').innerHTML = STEPS.map(([k, t], i) => { const s = J.steps[k] || {}; return `<li class="${s.state || ''}"><div class="dot">${s.state === 'done' ? '✓' : s.state === 'err' ? '!' : s.state === 'run' ? '' : i + 1}</div><div class="grow"><div class="t">${t}</div>${s.d ? `<div class="d">${esc(s.d)}</div>` : ''}${s.state === 'run' && s.p != null ? `<div class="bar"><i style="width:${Math.round(s.p * 100)}%"></i></div>` : ''}</div></li>`; }).join('');
+  const f = $('#jobFoot');
+  if (J.error) f.innerHTML = `<div class="notice warn">Gagal: ${esc(J.error)}</div><div class="row" style="margin-top:10px"><button class="btn" id="jbBack">Kembali</button>${J.B.videoId ? '<button class="btn primary" id="jbRetry">Coba lagi</button>' : ''}</div>`;
+  else if (J.done) f.innerHTML = `<button class="btn primary block" id="jbOpen">Lihat klip</button>`;
+  else f.innerHTML = `<button class="btn danger" id="jbCancel">Batalkan</button>`;
+  if ($('#jbBack')) $('#jbBack').onclick = () => { S.job = null; go('buat'); };
+  if ($('#jbRetry')) $('#jbRetry').onclick = () => startJob(J.B, null, null);
+  if ($('#jbOpen')) $('#jbOpen').onclick = () => { S.job = null; go('klip'); };
+  if ($('#jbCancel')) $('#jbCancel').onclick = () => { J.abort.cancelled = true; toast('Membatalkan…'); };
+}
 
-// ---------- cek update ----------
+// ---------- Klip Saya ----------
+function snapshot(c) { const { original, versions, thumb, ...rest } = c; return clone(rest); }
+function caption(c, vid) { return `${c.title}\n\n${(c.hashtags || []).join(' ')}${vid && vid.source ? `\n\nSumber: ${vid.source}` : ''}`; }
+async function viewKlip() {
+  const [videos, clips] = await Promise.all([DB.all('videos'), DB.all('clips')]);
+  const v = $('#view');
+  if (!clips.length && !videos.length) {
+    v.innerHTML = `<div class="empty"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M10 9l5 3-5 3z"/></svg><p>Belum ada klip.</p><button class="btn primary" onclick="go('buat')">Buat klip pertama</button></div>`; return;
+  }
+  videos.sort((a, b) => b.createdAt - a.createdAt);
+  v.innerHTML = videos.map(vd => {
+    const cs = clips.filter(c => c.videoId === vd.id).sort((a, b) => a.start - b.start);
+    return `<div class="group"><div class="group-head"><div class="gt"><b>${esc(vd.name)}</b><span class="small muted">${fmt(vd.duration)} · ${cs.length} klip · ${new Date(vd.createdAt).toLocaleDateString('id-ID')}</span></div>
+      <button class="btn sm" data-more="${vd.id}">Buat lagi</button><button class="icon-btn" data-delvid="${vd.id}" aria-label="Hapus video">🗑</button></div>
+      <div class="clips">${cs.map(c => `<div class="clip-card">
+        <div class="clip-thumb" data-play="${c.id}"><img src="${c.thumb || ''}" alt=""><span class="score">Skor ${String(c.score).replace('.', ',')}</span><span class="dur">${fmt(c.end - c.start)}</span><span class="play"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span></div>
+        <div class="clip-body"><div class="ct">${esc(c.title)}</div><div class="cm">${Math.round(c.end - c.start)} detik, mulai ${fmt(c.start)} · ${LAYOUTS[c.layout]}${c.edited ? ' · <span style="color:var(--acc)">Diedit</span>' : ''}</div>
+          <div class="clip-actions"><button class="btn" data-edit="${c.id}">Edit</button><button class="btn primary" data-dl="${c.id}">Unduh</button><button class="btn" data-share="${c.id}">Bagikan</button><button class="btn" data-copy="${c.id}">Salin</button></div>
+          <button class="btn sm danger" data-del="${c.id}" style="margin-top:2px">Hapus klip</button></div></div>`).join('') || '<p class="muted small">Belum ada klip dari video ini.</p>'}</div></div>`;
+  }).join('');
+  const byId = id => clips.find(c => c.id === id), vidOf = c => videos.find(x => x.id === c.videoId);
+  $$('[data-edit]').forEach(b => b.onclick = () => go('edit', b.dataset.edit));
+  $$('[data-play]').forEach(b => b.onclick = () => openExport(byId(b.dataset.play), vidOf(byId(b.dataset.play)), 'play'));
+  $$('[data-dl]').forEach(b => b.onclick = () => openExport(byId(b.dataset.dl), vidOf(byId(b.dataset.dl)), 'download'));
+  $$('[data-share]').forEach(b => b.onclick = () => openExport(byId(b.dataset.share), vidOf(byId(b.dataset.share)), 'share'));
+  $$('[data-copy]').forEach(b => b.onclick = async () => { const c = byId(b.dataset.copy); try { await navigator.clipboard.writeText(caption(c, vidOf(c))); toast('Judul, hashtag & sumber tersalin'); } catch (e) { prompt('Salin caption:', caption(c, vidOf(c))); } });
+  $$('[data-del]').forEach(b => b.onclick = async () => { if (confirm('Hapus klip ini?')) { await DB.del('clips', b.dataset.del); delete EXPORTS[b.dataset.del]; viewKlip(); } });
+  $$('[data-more]').forEach(b => b.onclick = () => { S.buat = null; go('buat', b.dataset.more); });
+  $$('[data-delvid]').forEach(b => b.onclick = async () => {
+    if (!confirm('Hapus video sumber beserta semua klip & transkripnya?')) return;
+    for (const c of clips.filter(c => c.videoId === b.dataset.delvid)) await DB.del('clips', c.id);
+    await DB.del('transcripts', b.dataset.delvid); await DB.del('videos', b.dataset.delvid); viewKlip();
+  });
+}
+
+// ---------- Ekspor / unduh / bagikan ----------
+const EXPORTS = {};
+function fileNameOf(c, type) { const base = (c.title || 'klip').replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 50) || 'klip'; return `${base}.${type.includes('mp4') ? 'mp4' : 'webm'}`; }
+async function openExport(c, vid, mode) {
+  const ex = EXPORTS[c.id];
+  const fresh = ex && ex.sig === JSON.stringify(snapshot(c));
+  const m = modal(`<h3>${esc(c.title)}</h3><p class="sub">${Math.round(c.end - c.start)} detik · ${c.ratio}</p>
+    <div id="exBody"></div>`);
+  const body = $('#exBody', m);
+  const showResult = (blob) => {
+    const url = URL.createObjectURL(blob);
+    body.innerHTML = `<video src="${url}" controls playsinline ${mode === 'play' ? 'autoplay' : ''}></video>
+      <div class="row" style="margin-top:12px"><a class="btn primary grow" href="${url}" download="${esc(fileNameOf(c, blob.type))}">Unduh</a><button class="btn grow" id="exShare">Bagikan</button><button class="btn" id="exClose">Tutup</button></div>
+      <p class="small dim" style="margin-top:8px">Format ${blob.type.includes('mp4') ? 'MP4' : 'WebM'} · ${(blob.size / 1048576).toFixed(1)} MB${blob.type.includes('webm') ? ' · browser ini belum bisa merekam MP4; TikTok/IG/YouTube tetap menerima WebM lewat Bagikan atau unggah' : ''}</p>`;
+    $('#exClose').onclick = closeModal;
+    $('#exShare').onclick = () => shareBlob(c, vid, blob);
+    if (mode === 'share') shareBlob(c, vid, blob);
+  };
+  if (fresh) return showResult(ex.blob);
+  body.innerHTML = `<label class="label">Resolusi</label><div class="seg" id="exRes">${[1080, 720, 480].map(r => `<button data-v="${r}" class="${S.settings.res == r ? 'on' : ''}">${r}p</button>`).join('')}</div>
+    <label class="label">Frame rate</label><div class="seg" id="exFps">${[30, 60].map(r => `<button data-v="${r}" class="${S.settings.fps == r ? 'on' : ''}">${r} fps</button>`).join('')}</div>
+    <div class="notice" style="margin-top:14px">Klip dirender sesuai durasi aslinya (${Math.round(c.end - c.start)} detik). Biarkan layar menyala sampai selesai.</div>
+    <div class="row" style="margin-top:14px"><button class="btn" id="exCancel">Batal</button><button class="btn primary grow" id="exGo">Render klip</button></div>`;
+  let res = S.settings.res, fps = S.settings.fps;
+  $$('#exRes [data-v]').forEach(b => b.onclick = () => { res = +b.dataset.v; $$('#exRes [data-v]').forEach(x => x.classList.toggle('on', x === b)); });
+  $$('#exFps [data-v]').forEach(b => b.onclick = () => { fps = +b.dataset.v; $$('#exFps [data-v]').forEach(x => x.classList.toggle('on', x === b)); });
+  $('#exCancel').onclick = closeModal;
+  $('#exGo').onclick = async () => {
+    S.settings.res = res; S.settings.fps = fps; DB.setKV('settings', S.settings);
+    const abort = { cancelled: false }; $('#modal').dataset.lock = '1';
+    body.innerHTML = `<p class="muted">Merender… <b id="exPct">0%</b></p><div class="bar"><i id="exBar"></i></div><button class="btn danger" id="exStop" style="margin-top:14px">Batalkan</button>`;
+    $('#exStop').onclick = () => { abort.cancelled = true; };
+    try {
+      const blob = await exportClip(c, { res, fps }, p => { const e = $('#exBar'); if (e) { e.style.width = (p * 100) + '%'; $('#exPct').textContent = Math.round(p * 100) + '%'; } }, abort);
+      delete $('#modal').dataset.lock;
+      if (!blob) return closeModal();
+      EXPORTS[c.id] = { blob, sig: JSON.stringify(snapshot(c)) }; showResult(blob);
+    } catch (e) { delete $('#modal').dataset.lock; console.error(e); body.innerHTML = `<div class="notice warn">Render gagal: ${esc(e.message)}</div><button class="btn" style="margin-top:10px" onclick="closeModal()">Tutup</button>`; }
+  };
+}
+async function shareBlob(c, vid, blob) {
+  const file = new File([blob], fileNameOf(c, blob.type), { type: blob.type });
+  const text = caption(c, vid);
+  try { await navigator.clipboard.writeText(text); } catch (e) {}
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: c.title, text }); toast('Caption juga sudah tersalin'); } catch (e) {}
+  } else toast('Bagikan tidak didukung di sini — tekan Unduh lalu unggah dari aplikasinya');
+}
+
+// ---------- Editor ----------
+async function viewEdit(id) {
+  const c = await DB.get('clips', id); if (!c) return go('klip');
+  const vid = await DB.get('videos', c.videoId); const tr = await DB.get('transcripts', c.videoId);
+  await loadFonts();
+  const E = S.editor = { c, vid, tr, tab: 'judul', dirty: false, selWord: null };
+  $('#view').innerHTML = `<div class="editor">
+    <div><div class="preview-wrap"><div class="preview"><canvas id="pv"></canvas></div>
+      <div class="pv-ctrl"><button class="icon-btn" id="pvPlay"><svg viewBox="0 0 24 24" id="pvIco"><path d="M8 5v14l11-7z" fill="currentColor"/></svg></button><input type="range" id="pvSeek" min="0" max="1000" value="0" class="grow"><span class="time" id="pvTime">0:00 / 0:00</span></div></div></div>
+    <div>
+      <div class="tabs" id="edTabs">${[['judul', 'Judul'], ['subtitle', 'Subtitle'], ['video', 'Video'], ['grafik', 'Grafik']].map(([k, l]) => `<button data-t="${k}" class="${k === E.tab ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div id="edPanel"></div>
+      <hr class="sep">
+      <div class="row"><button class="btn" id="edBack">Kembali</button><button class="btn" id="edReset">Kembalikan ke asli</button><button class="btn primary grow" id="edSave">Simpan Versi Edit</button></div>
+    </div></div>`;
+  const P = E.player = new Player($('#pv'), (ct, d) => {
+    $('#pvTime').textContent = `${fmt(ct)} / ${fmt(d)}`; if (!E.seeking) $('#pvSeek').value = Math.round(ct / d * 1000);
+    if (E.tab === 'subtitle') $$('.word').forEach(el => el.classList.toggle('cur', +el.dataset.s <= ct + c.start && +el.dataset.e >= ct + c.start));
+  });
+  await P.load(c);
+  $('#pvPlay').onclick = () => { P.toggle(); setTimeout(() => $('#pvIco').innerHTML = P.playing ? '<path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/>' : '<path d="M8 5v14l11-7z" fill="currentColor"/>', 50); };
+  $('#pvSeek').oninput = e => { E.seeking = true; P.seek(e.target.value / 1000 * (c.end - c.start)).then(() => E.seeking = false); };
+  $$('#edTabs button').forEach(b => b.onclick = () => { E.tab = b.dataset.t; $$('#edTabs button').forEach(x => x.classList.toggle('on', x === b)); renderPanel(); });
+  $('#edBack').onclick = () => go('klip');
+  $('#edReset').onclick = async () => { if (!confirm('Kembalikan klip ke versi asli dari AI?')) return; Object.assign(c, clone(c.original), { original: c.original, thumb: c.thumb }); c.edited = false; changed('all'); renderPanel(); };
+  $('#edSave').onclick = saveEdit;
+  renderPanel();
+}
+async function saveEdit() {
+  const E = S.editor; const c = E.c; c.edited = true;
+  const v = await newVideoEl(await videoURL(c.videoId)); c.thumb = await makeThumb(v, c); v.removeAttribute('src'); v.load();
+  await DB.put('clips', c); E.dirty = false; toast('Versi edit tersimpan');
+}
+function changed(kind) {
+  const E = S.editor; E.dirty = true; const P = E.player;
+  if (kind === 'pages' || kind === 'all') P.rs.pages = buildPages(E.c.words, E.c.sub.style);
+  if (kind === 'assets' || kind === 'all') return P.refresh();
+  P.draw();
+}
+function bindField(root, obj, kind) {
+  $$('[data-f]', root).forEach(el => {
+    const k = el.dataset.f; const ev = el.type === 'checkbox' || el.tagName === 'SELECT' ? 'change' : 'input';
+    el.addEventListener(ev, () => {
+      let v = el.type === 'checkbox' ? el.checked : el.type === 'range' || el.type === 'number' ? +el.value : el.value;
+      obj[k] = v; changed(el.dataset.kind || kind);
+    });
+  });
+  $$('[data-chip]', root).forEach(el => el.addEventListener('click', () => {
+    const k = el.dataset.chip; obj[k] = el.dataset.v; $$(`[data-chip="${k}"]`, root).forEach(x => x.classList.toggle('on', x === el)); changed(el.dataset.kind || kind);
+  }));
+}
+const chips = (key, map, cur, kind) => `<div class="chips">${Object.entries(map).map(([k, n]) => `<button class="chip ${cur === k ? 'on' : ''}" data-chip="${key}" data-v="${k}" ${kind ? `data-kind="${kind}"` : ''}>${n}</button>`).join('')}</div>`;
+function renderPanel() {
+  const E = S.editor, c = E.c, el = $('#edPanel');
+  if (E.tab === 'judul') {
+    el.innerHTML = `<div class="card">
+      <label class="label" style="margin-top:0">Judul klip (untuk caption)</label><input type="text" id="tTitle" value="${esc(c.title)}">
+      <label class="label">Hashtag</label><input type="text" id="tTags" value="${esc((c.hashtags || []).join(' '))}">
+      <hr class="sep">
+      <div class="switch"><b>Tampilkan judul hook di awal</b><input type="checkbox" data-f="on" ${c.hook.on ? 'checked' : ''}></div>
+      <label class="label">Teks judul hook</label><textarea data-f="text">${esc(c.hook.text)}</textarea>
+      <label class="label">Gaya judul</label>${chips('style', HOOK_STYLES, c.hook.style)}
+      <div class="row"><div class="grow"><label class="label">Durasi tampil: <span id="hDur">${c.hook.dur}</span> dtk</label><input type="range" min="1" max="8" step="0.5" data-f="dur" value="${c.hook.dur}"></div><div><label class="label">Warna</label><input type="color" data-f="color" value="${c.hook.color || '#FACC15'}"></div></div>
+      <div class="switch"><span>Sembunyikan subtitle saat judul tampil</span><input type="checkbox" data-f="hideSub" ${c.hook.hideSub ? 'checked' : ''}></div>
+      <hr class="sep"><div class="row"><button class="btn sm" id="applyAll">Terapkan gaya ke klip lain dari video ini</button><button class="btn sm" id="asDef">Jadikan gaya default</button></div>
+    </div>`;
+    bindField(el, c.hook);
+    $('[data-f="dur"]', el).addEventListener('input', e => $('#hDur').textContent = e.target.value);
+    $('[data-f="dur"]', el).addEventListener('change', () => E.player.seek(0));
+    $('#tTitle').oninput = e => { c.title = e.target.value; E.dirty = true; };
+    $('#tTags').oninput = e => { c.hashtags = e.target.value.split(/\s+/).filter(Boolean).map(h => h.startsWith('#') ? h : '#' + h); E.dirty = true; };
+  } else if (E.tab === 'subtitle') {
+    const w = c.words;
+    el.innerHTML = `<div class="card">
+      <div class="switch" style="padding-top:0"><b>Tampilkan subtitle</b><input type="checkbox" data-f="on" ${c.sub.on !== false ? 'checked' : ''}></div>
+      <label class="label">Gaya subtitle</label><div class="style-grid" id="edSubGrid"></div>
+      <div class="row"><div><label class="label">Warna teks</label><input type="color" data-f="color" value="${c.sub.color || SUB_STYLES[c.sub.style].fill}"></div>
+        <div><label class="label">Warna sorot</label><input type="color" data-f="hi" value="${c.sub.hi || SUB_STYLES[c.sub.style].hi}"></div>
+        <div class="grow"><label class="label">Huruf</label><select data-f="caseMode"><option value="auto">Ikuti gaya</option><option value="upper">KAPITAL</option><option value="lower">kecil</option><option value="normal">Normal</option></select></div></div>
+      <label class="label">Ukuran</label><input type="range" min="0.6" max="1.6" step="0.05" data-f="size" value="${c.sub.size || 1}">
+      <label class="label">Posisi (atas ↔ bawah)</label><input type="range" min="0.12" max="0.92" step="0.01" data-f="pos" value="${c.sub.pos ?? 0.72}">
+      <hr class="sep">
+      <b>Koreksi kata</b><p class="small muted" style="margin:2px 0 8px">Ketuk kata untuk memperbaiki, menyembunyikan, atau menyensor. Timing tetap sama.</p>
+      <div class="words" id="words">${w.map((x, i) => `<span class="word ${x.off ? 'off' : ''} ${x.cen ? 'cen' : ''} ${x.orig ? 'ed' : ''}" data-i="${i}" data-s="${x.s}" data-e="${x.e}">${esc(x.w)}</span>`).join('')}</div>
+      <div id="wordPanel"></div>
+      <hr class="sep"><div class="row"><button class="btn sm" id="applyAll">Terapkan gaya ke klip lain dari video ini</button><button class="btn sm" id="asDef">Jadikan gaya default</button></div>
+    </div>`;
+    $('[data-f="caseMode"]', el).value = c.sub.caseMode || 'auto';
+    bindField(el, c.sub, 'pages');
+    styleGrid($('#edSubGrid'), c.sub.style, k => { c.sub.style = k; c.sub.color = null; c.sub.hi = null; $('[data-f="color"]', el).value = SUB_STYLES[k].fill; $('[data-f="hi"]', el).value = SUB_STYLES[k].hi; changed('pages'); });
+    $$('.word', el).forEach(s => s.onclick = () => wordPanel(+s.dataset.i));
+  } else if (E.tab === 'video') {
+    const g = c.game;
+    el.innerHTML = `<div class="card"><b>Ubah momen</b><p class="small muted" style="margin:2px 0 6px">Geser awal/akhir klip di video sumber (${fmt(E.vid.duration)}).</p>
+      <div class="row"><div class="grow"><label class="label">Mulai (detik)</label><div class="row"><button class="btn sm" data-nudge="start" data-d="-5">-5</button><button class="btn sm" data-nudge="start" data-d="-1">-1</button><input type="number" step="0.1" id="mS" value="${c.start}" style="flex:1;min-width:70px"><button class="btn sm" data-nudge="start" data-d="1">+1</button><button class="btn sm" data-nudge="start" data-d="5">+5</button></div></div></div>
+      <div class="row"><div class="grow"><label class="label">Selesai (detik)</label><div class="row"><button class="btn sm" data-nudge="end" data-d="-5">-5</button><button class="btn sm" data-nudge="end" data-d="-1">-1</button><input type="number" step="0.1" id="mE" value="${c.end}" style="flex:1;min-width:70px"><button class="btn sm" data-nudge="end" data-d="1">+1</button><button class="btn sm" data-nudge="end" data-d="5">+5</button></div></div></div>
+      <button class="btn sm" id="mApply" style="margin-top:10px">Terapkan momen</button> <span class="small muted" id="mInfo">Durasi ${Math.round(c.end - c.start)} dtk</span>
+      <label class="label">Layout</label>
+      <div class="layout-grid">${Object.entries(LAYOUTS).map(([k, l]) => `<button class="layout-tile ${c.layout === k ? 'on' : ''}" data-lay="${k}"><div class="lt ${k}"></div>${l}</button>`).join('')}</div>
+      <label class="label">Rasio</label>${chips('ratio', Object.fromEntries(Object.keys(RATIOS).map(r => [r, r])), c.ratio, 'ratio')}
+      <div id="layCtl"></div>
+    </div>
+    <div class="card"><div class="switch" style="padding-top:0"><b>Watermark sendiri</b><input type="checkbox" data-f="on" data-grp="wm" ${c.wm.on ? 'checked' : ''}></div>
+      <div id="wmBox"></div></div>
+    <div class="card"><b>Musik latar</b><p class="small muted" style="margin:2px 0 8px">Pakai lagu/backsound milikmu (MP3/M4A). Pastikan kamu berhak memakainya.</p><div id="muBox"></div></div>
+    <div class="card"><div class="switch" style="padding-top:0"><b>Kartu ajakan di akhir</b><input type="checkbox" data-f="on" data-grp="cta" ${c.cta.on ? 'checked' : ''}></div><div id="ctaBox"></div></div>`;
+    // momen
+    $$('[data-nudge]', el).forEach(b => b.onclick = () => { const inp = b.dataset.nudge === 'start' ? $('#mS') : $('#mE'); inp.value = Math.max(0, Math.min(E.vid.duration, +inp.value + +b.dataset.d)).toFixed(1); $('#mInfo').textContent = `Durasi ${Math.round($('#mE').value - $('#mS').value)} dtk`; });
+    $('#mApply').onclick = () => applyMoment(+$('#mS').value, +$('#mE').value);
+    $$('[data-lay]', el).forEach(b => b.onclick = () => { c.layout = b.dataset.lay; $$('[data-lay]', el).forEach(x => x.classList.toggle('on', x === b)); layCtl(); changed(); });
+    $$('[data-chip="ratio"]', el).forEach(b => b.onclick = async () => { c.ratio = b.dataset.v; $$('[data-chip="ratio"]', el).forEach(x => x.classList.toggle('on', x === b)); E.dirty = true; await E.player.load(c); });
+    function layCtl() {
+      const box = $('#layCtl'); const L = c.layout;
+      let h = `<label class="label">Zoom: <span id="zv">${(c.zoom || 1).toFixed(2)}×</span></label><input type="range" min="1" max="2" step="0.05" id="zoom" value="${c.zoom || 1}">`;
+      if (L === 'focus') h = `<label class="label">Pelacakan</label><div class="seg" id="fm"><button data-v="auto" class="${c.focusMode !== 'manual' ? 'on' : ''}">Ikuti wajah (auto)</button><button data-v="manual" class="${c.focusMode === 'manual' ? 'on' : ''}">Manual</button></div>
+        <div id="mx" class="${c.focusMode === 'manual' ? '' : 'hidden'}"><label class="label">Posisi horizontal</label><input type="range" min="0" max="1" step="0.01" id="manX" value="${c.manualX ?? 0.5}"></div>${c.track && c.track.length ? '' : '<p class="small muted">Wajah tidak terlacak di klip ini; pakai posisi manual.</p>'}<button class="btn sm" id="retrack" style="margin-top:10px">Lacak wajah ulang</button>` + h;
+      if (L === 'split') h = `<label class="label">Orang atas (posisi horizontal)</label><input type="range" min="0" max="1" step="0.01" id="spA" value="${c.split.a}"><label class="label">Orang bawah</label><input type="range" min="0" max="1" step="0.01" id="spB" value="${c.split.b}">` + h;
+      if (L === 'game') h = `<label class="label">Atur Layout — kotak facecam (x / y / lebar / tinggi)</label>
+        ${['x', 'y', 'w', 'h'].map(k => `<input type="range" min="${k === 'w' || k === 'h' ? 0.1 : 0}" max="${k === 'w' || k === 'h' ? 1 : 0.9}" step="0.01" data-cam="${k}" value="${g.cam[k]}">`).join('')}
+        <label class="label">Tinggi area facecam</label><input type="range" min="0.2" max="0.6" step="0.01" id="gSplit" value="${g.split || 0.38}">
+        <label class="label">Posisi game (horizontal)</label><input type="range" min="0" max="1" step="0.01" id="gx" value="${g.gx}">
+        <div class="switch"><span>Tampilkan game utuh</span><input type="checkbox" id="gFull" ${g.full ? 'checked' : ''}></div>` + h;
+      if (L === 'fit') h = '<p class="small muted">Video ditampilkan utuh dengan latar blur.</p>';
+      box.innerHTML = h;
+      const on = (id, fn) => { const x = $('#' + id); if (x) x.oninput = x.onchange = e => { fn(e.target); changed(); }; };
+      on('zoom', t => { c.zoom = +t.value; $('#zv').textContent = (+t.value).toFixed(2) + '×'; });
+      on('manX', t => c.manualX = +t.value); on('spA', t => c.split.a = +t.value); on('spB', t => c.split.b = +t.value);
+      on('gSplit', t => g.split = +t.value); on('gx', t => g.gx = +t.value); on('gFull', t => g.full = t.checked);
+      $$('[data-cam]', box).forEach(r => r.oninput = () => { g.cam[r.dataset.cam] = +r.value; changed(); });
+      $$('#fm [data-v]', box).forEach(b => b.onclick = () => { c.focusMode = b.dataset.v; $$('#fm [data-v]').forEach(x => x.classList.toggle('on', x === b)); $('#mx').classList.toggle('hidden', c.focusMode !== 'manual'); changed(); });
+      if ($('#retrack')) $('#retrack').onclick = retrack;
+    }
+    layCtl();
+    // watermark
+    const wmBox = () => {
+      const w = c.wm; $('#wmBox').innerHTML = `<div class="seg" style="margin-top:6px"><button data-chip="type" data-v="text" class="${w.type !== 'image' ? 'on' : ''}">Teks</button><button data-chip="type" data-v="image" class="${w.type === 'image' ? 'on' : ''}">Logo</button></div>
+        ${w.type === 'image' ? `<label class="label">Logo (PNG transparan disarankan)</label><input type="file" accept="image/*" id="wmFile">` : `<label class="label">Teks watermark</label><input type="text" data-f="text" value="${esc(w.text)}">`}
+        <label class="label">Posisi</label>${chips('pos', { tl: 'Kiri atas', tc: 'Tengah atas', tr: 'Kanan atas', bl: 'Kiri bawah', br: 'Kanan bawah', c: 'Tengah' }, w.pos)}
+        <label class="label">Transparansi</label><input type="range" min="0.1" max="1" step="0.05" data-f="opacity" value="${w.opacity}">
+        <label class="label">Ukuran</label><input type="range" min="0.4" max="3" step="0.05" data-f="size" value="${w.size}">`;
+      bindField($('#wmBox'), w, 'assets');
+      $$('[data-chip="type"]', $('#wmBox')).forEach(b => b.addEventListener('click', wmBox));
+      if ($('#wmFile')) $('#wmFile').onchange = async e => { const f = e.target.files[0]; if (!f) return; const id = uid(); await DB.put('assets', { id, blob: f, name: f.name }); w.assetId = id; w.on = true; $('[data-grp="wm"]').checked = true; changed('assets'); };
+    };
+    wmBox();
+    $('[data-grp="wm"]').onchange = e => { c.wm.on = e.target.checked; changed('assets'); };
+    // musik
+    const muBox = () => {
+      const m = c.music; $('#muBox').innerHTML = m ? `<div class="ov-item"><span class="grow">🎵 ${esc(m.name)}</span><button class="btn sm danger" id="muDel">Hapus</button></div><label class="label">Volume musik</label><input type="range" min="0" max="1" step="0.05" id="muVol" value="${m.vol ?? 0.25}">` : `<input type="file" accept="audio/*" id="muFile">`;
+      if ($('#muFile')) $('#muFile').onchange = async e => { const f = e.target.files[0]; if (!f) return; const id = uid(); await DB.put('assets', { id, blob: f, name: f.name }); c.music = { assetId: id, name: f.name, vol: 0.25 }; await changed('assets'); muBox(); };
+      if ($('#muDel')) $('#muDel').onclick = async () => { c.music = null; E.player.music && E.player.music.pause(); E.player.musicId = null; await changed('assets'); muBox(); };
+      if ($('#muVol')) $('#muVol').oninput = e => { c.music.vol = +e.target.value; if (E.player.music) E.player.music.volume = c.music.vol; E.dirty = true; };
+    };
+    muBox();
+    // CTA
+    $('#ctaBox').innerHTML = `<label class="label">Teks ajakan (sepanjang apa pun tidak akan terpotong)</label><textarea data-f="text">${esc(c.cta.text)}</textarea>
+      <label class="label">Teks kecil (opsional)</label><input type="text" data-f="sub" value="${esc(c.cta.sub)}" placeholder="mis. Link di bio">
+      <label class="label">Gaya</label>${chips('style', CTA_STYLES, c.cta.style)}
+      <div class="row"><div class="grow"><label class="label">Durasi di akhir: <span id="cDur">${c.cta.dur}</span> dtk</label><input type="range" min="1" max="8" step="0.5" data-f="dur" value="${c.cta.dur}"></div><div><label class="label">Warna</label><input type="color" data-f="color" value="${c.cta.color || '#FACC15'}"></div></div>
+      <button class="btn sm" id="ctaPrev" style="margin-top:10px">Lihat bagian akhir</button>`;
+    bindField($('#ctaBox'), c.cta);
+    $('[data-grp="cta"]').onchange = e => { c.cta.on = e.target.checked; changed(); };
+    $('[data-f="dur"]', $('#ctaBox')).addEventListener('input', e => $('#cDur').textContent = e.target.value);
+    $('#ctaPrev').onclick = () => E.player.seek(Math.max(0, c.end - c.start - c.cta.dur - 0.5)).then(() => E.player.play());
+  } else if (E.tab === 'grafik') {
+    const EMO = ['😂', '🤣', '😱', '🔥', '😭', '😡', '🤯', '👀', '💯', '❤️', '👏', '🙏', '😎', '🤔', '⚡', '💥', '✅', '❌', '⬇️', '👉'];
+    el.innerHTML = `<div class="card"><b>Grafik & efek</b><p class="small muted" style="margin:2px 0 10px">Ditambahkan di posisi waktu pratinjau saat ini.</p>
+      <label class="label">Emoji</label><div class="chips">${EMO.map(e => `<button class="chip" data-emo="${e}" style="font-size:20px;padding:4px 10px">${e}</button>`).join('')}</div>
+      <div class="row" style="margin-top:12px"><button class="btn sm" id="addTxt">+ Teks / label</button><button class="btn sm" id="addZoom">+ Efek zoom</button></div>
+      <div id="ovList"></div></div>`;
+    const cur = () => Math.max(0, E.player.v.currentTime - c.start);
+    const add = o => { c.overlays.push({ id: uid(), from: +cur().toFixed(1), to: +Math.min(c.end - c.start, cur() + 2).toFixed(1), x: 0.5, y: 0.3, size: 1, ...o }); changed(); ovList(); };
+    $$('[data-emo]', el).forEach(b => b.onclick = () => add({ kind: 'emoji', content: b.dataset.emo }));
+    $('#addTxt').onclick = () => add({ kind: 'text', content: 'TEKS', color: '#FACC15' });
+    $('#addZoom').onclick = () => add({ kind: 'zoom', amount: 0.25, to: +Math.min(c.end - c.start, cur() + 1.5).toFixed(1) });
+    ovList();
+  }
+  const ap = $('#applyAll'), df = $('#asDef');
+  if (ap) ap.onclick = applyToSiblings;
+  if (df) df.onclick = async () => { S.style.sub = { ...c.sub }; S.style.hook = { ...c.hook, text: undefined }; await DB.setKV('style', S.style); toast('Disimpan sebagai gaya default Buat Klip'); };
+}
+function ovList() {
+  const E = S.editor, c = E.c, box = $('#ovList'); if (!box) return;
+  const D = c.end - c.start;
+  box.innerHTML = c.overlays.map(o => `<div class="ov-item" style="flex-direction:column;align-items:stretch" data-id="${o.id}">
+    <div class="row"><b class="grow">${o.kind === 'zoom' ? '🔍 Zoom' : o.kind === 'emoji' ? o.content : '🅣 Teks'}</b><button class="btn sm" data-jump>Putar</button><button class="btn sm danger" data-rm>Hapus</button></div>
+    ${o.kind === 'text' ? `<input type="text" data-k="content" value="${esc(o.content)}">` : ''}
+    <div class="row small"><span>Dari</span><input type="number" step="0.1" min="0" max="${D}" data-k="from" value="${o.from}" style="width:80px"><span>sampai</span><input type="number" step="0.1" min="0" max="${D}" data-k="to" value="${o.to}" style="width:80px"><span>dtk</span></div>
+    ${o.kind === 'zoom' ? `<label class="small muted">Kekuatan zoom</label><input type="range" min="0.05" max="0.8" step="0.05" data-k="amount" value="${o.amount}">` :
+      `<label class="small muted">Posisi X / Y / ukuran</label><input type="range" min="0.05" max="0.95" step="0.01" data-k="x" value="${o.x}"><input type="range" min="0.05" max="0.95" step="0.01" data-k="y" value="${o.y}"><input type="range" min="0.3" max="3" step="0.05" data-k="size" value="${o.size}">`}
+    </div>`).join('') || '<p class="small dim" style="margin-top:12px">Belum ada grafik.</p>';
+  $$('.ov-item', box).forEach(row => {
+    const o = c.overlays.find(x => x.id === row.dataset.id);
+    $$('[data-k]', row).forEach(inp => inp.oninput = () => { o[inp.dataset.k] = inp.type === 'text' ? inp.value : +inp.value; changed(); });
+    $('[data-rm]', row).onclick = () => { c.overlays = c.overlays.filter(x => x !== o); changed(); ovList(); };
+    $('[data-jump]', row).onclick = () => E.player.seek(Math.max(0, o.from - 0.3)).then(() => E.player.play());
+  });
+}
+function wordPanel(i) {
+  const E = S.editor, c = E.c, w = c.words[i];
+  E.player.seek(Math.max(0, w.s - c.start - 0.2));
+  $('#wordPanel').innerHTML = `<div class="word-panel"><b>Koreksi Kata</b> <span class="small muted">${fmt(w.s - c.start)}${w.orig ? ` · kata asli: <b>${esc(w.orig)}</b>` : ''}</span>
+    <input type="text" id="wTxt" value="${esc(w.w)}" style="margin-top:8px">
+    <div class="row" style="margin-top:8px"><button class="btn sm" id="wOk">Simpan kata</button><button class="btn sm" id="wOff">${w.off ? 'Tampilkan' : 'Nonaktifkan'}</button><button class="btn sm" id="wCen">${w.cen ? 'Batal sensor' : 'Sensor'}</button><button class="btn sm" id="wReset">Reset</button></div>
+    <p class="small dim" style="margin:8px 0 0">Nonaktifkan hanya menyembunyikan teks. Sensor membisukan suaranya (bunyi bip saat ekspor) dan mengganti teksnya dengan bintang.</p></div>`;
+  const upd = () => { const s = $(`.word[data-i="${i}"]`); s.textContent = w.w; s.className = `word ${w.off ? 'off' : ''} ${w.cen ? 'cen' : ''} ${w.orig ? 'ed' : ''}`; changed('pages'); wordPanel(i); };
+  $('#wOk').onclick = () => { const v = $('#wTxt').value.trim(); if (!v) return; if (v !== w.w) { if (!w.orig) w.orig = w.w; w.w = v; } upd(); };
+  $('#wTxt').onkeydown = e => { if (e.key === 'Enter') $('#wOk').click(); };
+  $('#wOff').onclick = () => { w.off = !w.off; upd(); };
+  $('#wCen').onclick = () => { w.cen = !w.cen; upd(); };
+  $('#wReset').onclick = () => { if (w.orig) w.w = w.orig; delete w.orig; w.off = false; w.cen = false; upd(); };
+}
+async function applyMoment(s, e) {
+  const E = S.editor, c = E.c;
+  if (!(e > s + 2)) return toast('Akhir harus lebih besar dari awal');
+  if (e - s > 180) return toast('Maksimal 3 menit per klip');
+  s = Math.max(0, s); e = Math.min(E.vid.duration, e);
+  const edits = {}; c.words.forEach(w => { if (w.orig || w.off || w.cen) edits[w.s] = w; });
+  c.words = (E.tr ? E.tr.words : []).filter(w => w.s >= s - 0.01 && w.e <= e + 0.3).map(w => edits[w.s] ? { ...edits[w.s] } : { ...w });
+  const outside = !c.track.length || s < c.track[0].t - 1 || e > c.track[c.track.length - 1].t + 1;
+  c.start = +s.toFixed(2); c.end = +e.toFixed(2);
+  c.overlays.forEach(o => { o.from = Math.min(o.from, e - s); o.to = Math.min(o.to, e - s); });
+  changed('pages'); await E.player.seek(0); renderPanel();
+  if (outside && c.layout !== 'fit') retrack();
+}
+async function retrack() {
+  const E = S.editor, c = E.c; toast('Melacak wajah…', 8000);
+  const v = await newVideoEl(await videoURL(c.videoId));
+  const fa = await analyzeFaces(v, c.start, c.end); v.removeAttribute('src'); v.load();
+  if (fa) { c.track = fa.track; c.split = fa.split; if (fa.cam) c.game.cam = fa.cam; changed(); toast('Pelacakan wajah diperbarui'); } else toast('Pelacak wajah tidak tersedia (perlu internet sekali)');
+  await E.player.seek(0);
+}
+async function applyToSiblings() {
+  const E = S.editor, c = E.c;
+  const sibs = (await DB.all('clips')).filter(x => x.videoId === c.videoId && x.id !== c.id);
+  if (!sibs.length) return toast('Tidak ada klip lain dari video ini');
+  if (!confirm(`Terapkan gaya judul, subtitle, watermark & kartu ajakan ke ${sibs.length} klip lain?`)) return;
+  for (const x of sibs) { x.sub = { ...c.sub }; x.hook = { ...c.hook, text: x.hook.text }; x.wm = { ...c.wm }; x.cta = { ...c.cta }; x.edited = true; await DB.put('clips', x); delete EXPORTS[x.id]; }
+  toast(`Diterapkan ke ${sibs.length} klip`);
+}
+
+// ---------- Gaya default ----------
+async function viewGaya() {
+  const st = S.style; await loadFonts();
+  $('#view').innerHTML = `<div class="card"><div class="h2">Gaya default</div><p class="sub">Dipakai otomatis setiap kali membuat klip baru. Bisa diubah per klip di editor.</p>
+    <label class="label">Gaya subtitle</label><div class="style-grid" id="gSub"></div>
+    <div class="row"><div><label class="label">Warna teks</label><input type="color" id="gCol" value="${st.sub.color || SUB_STYLES[st.sub.style].fill}"></div><div><label class="label">Warna sorot</label><input type="color" id="gHi" value="${st.sub.hi || SUB_STYLES[st.sub.style].hi}"></div><div class="grow"><label class="label">Posisi</label><input type="range" min="0.12" max="0.92" step="0.01" id="gPos" value="${st.sub.pos}"></div></div>
+    <hr class="sep"><div class="switch"><b>Judul hook aktif</b><input type="checkbox" id="gHook" ${st.hook.on ? 'checked' : ''}></div>
+    <div class="chips" id="gHookSt">${Object.entries(HOOK_STYLES).map(([k, n]) => `<button class="chip ${st.hook.style === k ? 'on' : ''}" data-v="${k}">${n}</button>`).join('')}</div>
+    <hr class="sep"><div class="switch"><b>Watermark sendiri</b><input type="checkbox" id="gWm" ${st.wm.on ? 'checked' : ''}></div>
+    <input type="text" id="gWmT" value="${esc(st.wm.text)}" placeholder="@akunmu">
+    <div style="margin-top:8px">${Object.entries({ tl: 'Kiri atas', tr: 'Kanan atas', bl: 'Kiri bawah', br: 'Kanan bawah' }).map(([k, n]) => `<button class="chip ${st.wm.pos === k ? 'on' : ''}" data-wp="${k}">${n}</button>`).join(' ')}</div>
+    <hr class="sep"><div class="switch"><b>Kartu ajakan di akhir</b><input type="checkbox" id="gCta" ${st.cta.on ? 'checked' : ''}></div>
+    <textarea id="gCtaT">${esc(st.cta.text)}</textarea>
+    <button class="btn primary block" id="gSave" style="margin-top:16px">Simpan gaya default</button></div>`;
+  let subK = st.sub.style;
+  styleGrid($('#gSub'), subK, k => { subK = k; $('#gCol').value = SUB_STYLES[k].fill; $('#gHi').value = SUB_STYLES[k].hi; });
+  let hookK = st.hook.style, wp = st.wm.pos;
+  $$('#gHookSt [data-v]').forEach(b => b.onclick = () => { hookK = b.dataset.v; $$('#gHookSt [data-v]').forEach(x => x.classList.toggle('on', x === b)); });
+  $$('[data-wp]').forEach(b => b.onclick = () => { wp = b.dataset.wp; $$('[data-wp]').forEach(x => x.classList.toggle('on', x === b)); });
+  $('#gSave').onclick = async () => {
+    st.sub = { ...st.sub, style: subK, color: $('#gCol').value, hi: $('#gHi').value, pos: +$('#gPos').value };
+    st.hook = { ...st.hook, on: $('#gHook').checked, style: hookK };
+    st.wm = { ...st.wm, on: $('#gWm').checked, text: $('#gWmT').value, pos: wp, type: 'text' };
+    st.cta = { ...st.cta, on: $('#gCta').checked, text: $('#gCtaT').value };
+    await DB.setKV('style', st); if (S.buat) { S.buat.subStyle = subK; S.buat.hookStyle = hookK; S.buat.hookOn = st.hook.on; } toast('Gaya default tersimpan');
+  };
+}
+
+// ---------- Pengaturan ----------
+async function viewPengaturan() {
+  const s = S.settings;
+  let usage = ''; try { const e = await navigator.storage.estimate(); usage = `${(e.usage / 1048576).toFixed(0)} MB dipakai dari ±${(e.quota / 1073741824).toFixed(1)} GB`; } catch (e) {}
+  $('#view').innerHTML = `<div class="card"><div class="h2">Pengaturan</div>
+    <label class="label">Model transkripsi (Whisper, berjalan di perangkat)</label>
+    <select id="sModel"><option value="onnx-community/whisper-base_timestamped">Base — akurat (±80 MB, disarankan)</option><option value="onnx-community/whisper-tiny_timestamped">Tiny — lebih cepat, kurang akurat (±40 MB)</option></select>
+    <label class="label">Prosesor</label><select id="sDev"><option value="auto">Otomatis (GPU bila ada)</option><option value="webgpu">GPU (WebGPU)</option><option value="wasm">CPU</option></select>
+    <label class="label">Bahasa default</label><select id="sLang"><option value="indonesian">Indonesia</option><option value="english">Inggris</option><option value="javanese">Jawa</option><option value="auto">Deteksi otomatis</option></select>
+    <hr class="sep"><b>Gemini (opsional)</b><p class="small muted" style="margin:2px 0 6px">Isi API key Google AI Studio agar pemilihan momen & judul hook lebih pintar. Hanya teks transkrip yang dikirim. Kosongkan untuk 100% offline.</p>
+    <input type="password" id="sKey" placeholder="API key Gemini" value="${esc(s.geminiKey)}">
+    <label class="label">Model Gemini</label><input type="text" id="sGM" value="${esc(s.geminiModel)}">
+    <button class="btn primary block" id="sSave" style="margin-top:14px">Simpan</button></div>
+  <div class="card"><b>Aplikasi</b><div class="kv" style="margin-top:8px"><span class="muted">Versi</span><span>v${APP_VERSION}</span><span class="muted">Penyimpanan</span><span>${usage || '-'}</span></div>
+    <div class="row" style="margin-top:12px"><button class="btn" id="sUpd">Cek pembaruan</button><button class="btn danger" id="sWipe">Hapus semua data</button></div></div>`;
+  $('#sModel').value = s.model; $('#sDev').value = s.device; $('#sLang').value = s.lang;
+  $('#sSave').onclick = async () => { Object.assign(s, { model: $('#sModel').value, device: $('#sDev').value, lang: $('#sLang').value, geminiKey: $('#sKey').value.trim(), geminiModel: $('#sGM').value.trim() || 'gemini-2.5-flash' }); await DB.setKV('settings', s); S.buat = null; toast('Tersimpan'); };
+  $('#sUpd').onclick = () => checkUpdate(true);
+  $('#sWipe').onclick = async () => { if (!confirm('Hapus semua video, klip, transkrip & pengaturan?')) return; indexedDB.deleteDatabase('clip-editor'); location.reload(); };
+}
+
+// ---------- Bantuan ----------
+function viewBantuan() {
+  $('#view').innerHTML = `<div class="card help"><div class="h2">Bantuan</div>
+  <h3>Cara pakai</h3><ol><li>Buka <b>Buat Klip</b>, unggah video (MP4 paling lancar).</li><li>Pilih jumlah klip, durasi, layout, gaya subtitle & judul hook.</li><li>Tekan <b>Buat klip</b>. Pertama kali, model AI diunduh sekali (±80 MB) lalu bisa offline.</li><li>Di <b>Klip Saya</b>: cek hasil, <b>Edit</b>, lalu <b>Unduh</b> atau <b>Bagikan</b> ke TikTok/Reels/Shorts.</li></ol>
+  <h3>Layout</h3><p><b>Fokus Wajah</b> mengikuti wajah pembicara. <b>Split</b> untuk dua orang (atas-bawah). <b>Gameplay</b> untuk game + facecam. <b>Penuh</b> menampilkan video utuh dengan latar blur. <b>Otomatis</b> memilih per klip.</p>
+  <h3>Yang bisa diedit</h3><ul><li>Judul: teks, gaya (8 gaya), warna, durasi, sembunyikan subtitle saat judul tampil.</li><li>Subtitle: 14 gaya, warna, ukuran, posisi, koreksi kata, nonaktifkan & sensor kata.</li><li>Video: ubah momen, layout, rasio, zoom, watermark sendiri (teks/logo), musik latar, kartu ajakan di akhir.</li><li>Grafik: emoji, label teks, efek zoom.</li></ul><p>Tidak ada batas edit, tidak ada kredit, dan tidak ada watermark paksa. Klip disimpan di perangkat sampai kamu hapus.</p>
+  <h3>Tips kecepatan</h3><ul><li>Isi <b>bagian video yang dianalisis</b> (mis. menit 10–30) agar transkripsi lebih cepat.</li><li>Punya file subtitle (.srt/.vtt)? Unggah agar transkripsi dilewati.</li><li>Model <b>Tiny</b> di Pengaturan lebih cepat untuk HP kelas menengah.</li><li>Saat transkripsi & render, biarkan layar menyala.</li></ul>
+  <h3>Etika ngeklip</h3><p>Pakai video milik sendiri, materi campaign, atau kreator yang membuka klip. Cantumkan sumber (isi kolom Sumber saat membuat klip — ikut tersalin di caption). Kalau kreator minta dihapus, hapus.</p></div>`;
+}
+
+// ---------- PWA: service worker & update ----------
+let swReg = null;
 async function checkUpdate(manual) {
-  if (!navigator.onLine) { if (manual) toast('Sedang offline. Sambungkan internet untuk cek update.', true); return; }
   try {
-    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
-    const info = await r.json();
-    const newer = info.version.split('.').map(Number).reduce((d, n, i) => d || n - (VERSION.split('.').map(Number)[i] || 0), 0) > 0;
-    $('ver').classList.toggle('new', newer);
-    if (!newer) { if (manual) toast(`Sudah versi terbaru (v${VERSION}).`); return; }
-    if (!manual) { $('ver').textContent = `v${VERSION} • update!`; return; }
-    openSheet(); $('prog').parentElement.classList.add('hidden');
-    $('sheet-title').textContent = `Versi ${info.version} tersedia`;
-    $('sheet-hint').innerHTML = `Kamu pakai v${VERSION}.<br>` + (info.notes || []).map((n) => '• ' + esc(n)).join('<br>');
-    const up = document.createElement('button'); up.className = 'btn primary'; up.textContent = 'Update sekarang';
-    up.onclick = applyUpdate;
-    const cl = document.createElement('button'); cl.className = 'btn ghost'; cl.textContent = 'Nanti';
-    cl.onclick = () => { $('prog').parentElement.classList.remove('hidden'); closeSheet(); };
-    $('sheet-actions').append(up, cl);
-  } catch { if (manual) toast('Gagal cek update. Coba lagi nanti.', true); }
+    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' }); const j = await r.json();
+    if (j.version !== APP_VERSION) { $('#updateBar').classList.remove('hidden'); $('#updateBar').firstChild.textContent = `Versi baru v${j.version} tersedia. `; if (swReg) swReg.update(); }
+    else if (manual) toast('Sudah versi terbaru (v' + APP_VERSION + ')');
+  } catch (e) { if (manual) toast('Tidak bisa cek pembaruan (offline?)'); }
 }
-async function applyUpdate() {
-  $('sheet-title').textContent = 'Mengunduh update…';
-  try {
-    // hapus cache lama lalu unduh ulang semua file langsung dari server (lewati cache browser)
-    for (const k of await caches.keys()) await caches.delete(k);
-    const c = await caches.open('klipku-studio');
-    await Promise.all(['./', 'index.html', 'style.css', 'app.js', 'manifest.json', 'icon-192.png', 'icon-512.png']
-      .map(async (f) => { const r = await fetch(f, { cache: 'reload' }); if (r.ok) await c.put(f, r); }));
-    const reg = await navigator.serviceWorker?.getRegistration();
-    await reg?.update().catch(() => {});
-  } catch {}
-  location.replace(location.pathname + '?v=' + Date.now());
+$('#btnUpdate').onclick = async () => {
+  if (swReg && swReg.waiting) swReg.waiting.postMessage('skipWaiting');
+  else { if (swReg) await swReg.update().catch(() => {}); const ks = await caches.keys(); await Promise.all(ks.filter(k => k.startsWith('ce-shell')).map(k => caches.delete(k))); location.reload(); }
+};
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    swReg = reg;
+    reg.addEventListener('updatefound', () => { const nw = reg.installing; nw && nw.addEventListener('statechange', () => { if (nw.state === 'installed' && navigator.serviceWorker.controller) $('#updateBar').classList.remove('hidden'); }); });
+  });
+  let reloaded = false; navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
 }
-$('ver').onclick = () => checkUpdate(true);
+function netBadge() { const b = $('#netBadge'); b.textContent = navigator.onLine ? 'Online' : 'Offline'; b.classList.toggle('off', !navigator.onLine); }
+addEventListener('online', netBadge); addEventListener('offline', netBadge);
+window.addEventListener('beforeunload', e => { if ((S.job && S.job.running) || (S.editor && S.editor.dirty)) { e.preventDefault(); e.returnValue = ''; } });
 
-// ---------- mulai ----------
-fill(); loadLogo();
-if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {}));
-setTimeout(() => checkUpdate(false), 1500); // cek diam-diam (±200 byte) saat ada internet
+(async function init() {
+  $('#verLabel').textContent = 'v' + APP_VERSION; netBadge();
+  S.settings = { ...DEF_SETTINGS, ...(await DB.getKV('settings', {})) };
+  const st = await DB.getKV('style', null); if (st) S.style = { sub: { ...DEF_STYLE.sub, ...st.sub }, hook: { ...DEF_STYLE.hook, ...st.hook }, wm: { ...DEF_STYLE.wm, ...st.wm }, cta: { ...DEF_STYLE.cta, ...st.cta } };
+  const p = new URLSearchParams(location.search).get('v');
+  go(p && TITLES[p] ? p : 'buat');
+  setTimeout(() => checkUpdate(false), 3000);
+})();

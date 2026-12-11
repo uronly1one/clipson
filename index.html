@@ -2,105 +2,60 @@
 <html lang="id">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0f0f12">
-<title>Klipku Studio</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#020617">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Clip Editor</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Bebas+Neue&family=Caveat:wght@700&family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@700;800;900&family=Patrick+Hand&family=Poppins:wght@500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="top">
-  <div class="brand"><img src="icon-192.png" alt=""><div><b>Klipku Studio</b><small>Logo &amp; CTA untuk klip</small></div></div>
-  <button class="ver" id="ver" title="Cek update"></button>
-</header>
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand"><img src="icon-192.png" alt=""><span>Clip Editor</span></div>
+    <nav class="side-nav">
+      <button data-nav="buat" class="active"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Buat Klip</button>
+      <button data-nav="klip"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M10 9l5 3-5 3z"/></svg>Klip Saya</button>
+      <button data-nav="gaya"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h7"/></svg>Gaya Default</button>
+      <button data-nav="bantuan"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01"/></svg>Bantuan</button>
+      <button data-nav="pengaturan"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Pengaturan</button>
+    </nav>
+    <div class="side-foot"><span id="verLabel"></span></div>
+  </aside>
 
-<main>
-  <section class="stage" id="stage">
-    <div class="empty" id="empty">
-      <p>Pilih klip video hasil potongan (MP4/WebM).</p>
-      <label class="btn primary">Pilih video<input type="file" id="pick-video" accept="video/*" hidden></label>
-    </div>
-    <canvas id="cv" class="hidden"></canvas>
-    <div class="controls hidden" id="controls">
-      <button class="icon" id="play" aria-label="Putar">▶</button>
-      <input type="range" id="seek" min="0" max="1000" value="0">
-      <span id="time">0:00</span>
-    </div>
-    <label class="btn ghost sm hidden" id="change-video">Ganti video<input type="file" id="pick-video2" accept="video/*" hidden></label>
-  </section>
+  <main id="konten">
+    <header class="topbar">
+      <div class="brand sm"><img src="icon-192.png" alt=""><span>Clip Editor</span></div>
+      <h1 id="pageTitle">Buat Klip</h1>
+      <span class="net" id="netBadge"></span>
+    </header>
+    <div id="updateBar" class="update-bar hidden">Versi baru tersedia. <button id="btnUpdate">Perbarui</button></div>
+    <section id="view"></section>
+  </main>
 
-  <nav class="tabs" id="tabs">
-    <button data-tab="brand" class="on">Brand</button>
-    <button data-tab="logo">Logo</button>
-    <button data-tab="cta">CTA</button>
+  <nav class="bottom-nav">
+    <button data-nav="buat" class="active"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Buat</span></button>
+    <button data-nav="klip"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M10 9l5 3-5 3z"/></svg><span>Klip Saya</span></button>
+    <button data-nav="gaya"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h7"/></svg><span>Gaya</span></button>
+    <button data-nav="pengaturan"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span>Atur</span></button>
   </nav>
-
-  <section class="pane on" data-pane="brand">
-    <p class="hint">Simpan setelan logo + CTA per perusahaan klien, lalu tinggal pilih untuk tiap klip.</p>
-    <div class="chips" id="brands"></div>
-    <div class="row">
-      <input id="brand-name" maxlength="40" placeholder="Nama brand, mis. Toko ABC">
-      <button class="btn" id="brand-save">Simpan</button>
-    </div>
-  </section>
-
-  <section class="pane" data-pane="logo">
-    <div class="row between"><span class="lbl">Pasang logo</span><label class="sw"><input type="checkbox" id="logo-on"><i></i></label></div>
-    <div class="row">
-      <img id="logo-prev" class="logo-prev hidden" alt="">
-      <label class="btn">Pilih gambar logo<input type="file" id="pick-logo" accept="image/*" hidden></label>
-    </div>
-    <span class="lbl">Posisi</span>
-    <div class="seg" id="logo-pos">
-      <button data-v="tl">↖ Kiri atas</button><button data-v="tc">⬆ Tengah</button><button data-v="tr">↗ Kanan atas</button>
-      <button data-v="bl">↙ Kiri bawah</button><button data-v="bc">⬇ Tengah</button><button data-v="br">↘ Kanan bawah</button>
-    </div>
-    <label class="lbl">Ukuran <b id="logo-size-v"></b></label>
-    <input type="range" id="logo-size" min="5" max="50" step="1">
-    <label class="lbl">Opasitas <b id="logo-op-v"></b></label>
-    <input type="range" id="logo-op" min="10" max="100" step="5">
-  </section>
-
-  <section class="pane" data-pane="cta">
-    <div class="row between"><span class="lbl">CTA penutup</span><label class="sw"><input type="checkbox" id="cta-on"><i></i></label></div>
-    <span class="lbl">Template cepat</span>
-    <div class="chips" id="presets"></div>
-    <label class="lbl" for="cta-text">Teks utama</label>
-    <textarea id="cta-text" maxlength="160" rows="2" placeholder="Follow TikTok @brand untuk konten lainnya!"></textarea>
-    <label class="lbl" for="cta-sub">Teks kecil / tombol</label>
-    <input id="cta-sub" maxlength="100" placeholder="www.brand.com">
-    <span class="lbl">Cara tampil</span>
-    <div class="seg two" id="cta-mode">
-      <button data-v="overlay">Menimpa akhir video</button><button data-v="extend">Tambah layar penutup</button>
-    </div>
-    <label class="lbl">Durasi <b id="cta-dur-v"></b></label>
-    <input type="range" id="cta-dur" min="1" max="8" step="0.5">
-    <label class="lbl">Gelapkan latar <b id="cta-dim-v"></b></label>
-    <input type="range" id="cta-dim" min="0" max="90" step="5">
-    <div class="row between"><span class="lbl">Teks kecil jadi tombol</span><label class="sw"><input type="checkbox" id="cta-pill"><i></i></label></div>
-    <div class="row between"><span class="lbl">Warna tombol</span><input type="color" id="cta-color"></div>
-    <div class="row between"><span class="lbl">Logo besar di tengah</span><label class="sw"><input type="checkbox" id="cta-logo"><i></i></label></div>
-  </section>
-</main>
-
-<footer class="bar">
-  <button class="btn primary block" id="export" disabled>Ekspor video</button>
-</footer>
-
-<div class="sheet hidden" id="sheet">
-  <div class="card">
-    <h3 id="sheet-title">Mengekspor…</h3>
-    <p class="hint" id="sheet-hint">Jangan matikan layar atau pindah aplikasi sampai selesai.</p>
-    <div class="prog"><i id="prog"></i></div>
-    <video id="result" class="hidden" controls playsinline></video>
-    <div class="row" id="sheet-actions"></div>
-  </div>
 </div>
 
-<div class="toast" id="toast"></div>
-<video id="vid" playsinline preload="auto" class="offscreen"></video>
+<div id="modal" class="modal hidden"><div class="modal-card" id="modalCard"></div></div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/mp4box@0.5.4/dist/mp4box.all.min.js"></script>
+<script src="db.js"></script>
+<script src="styles.js"></script>
+<script src="render.js"></script>
+<script src="analyze.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
